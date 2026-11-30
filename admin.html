@@ -15,7 +15,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Panel Docs">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
-<link rel="stylesheet" href="estilos.css?v=13">
+<link rel="stylesheet" href="estilos.css?v=14">
 </head>
 <body>
 <main class="wrap wide">
@@ -55,6 +55,7 @@
     <nav class="tabs">
       <button class="tab on" data-tab="tBandeja">Bandeja</button>
       <button class="tab" data-tab="tEmpresas">Empresas</button>
+      <button class="tab" data-tab="tGmail">📧 Gmail</button>
       <button class="tab hidden" data-tab="tUsuarios" id="tabUsuarios">Usuarios</button>
       <button class="tab hidden" data-tab="tActividad" id="tabActividad">Actividad</button>
     </nav>
@@ -132,6 +133,54 @@
         <select id="eEstado" style="width:auto"><option value="">Todas</option><option value="act">Activas</option><option value="inact">Inactivas</option><option value="pend">Con pendientes</option></select>
       </div>
       <div id="listaEmp" class="lista"></div>
+    </div>
+
+    <!-- Gmail: leer correos de varias cuentas, clasificar e importar -->
+    <div id="tGmail" class="hidden">
+      <details class="card" id="gmCfgBox">
+        <summary class="sum"><b>⚙ Paso 1: Conectar con Google</b><span class="muted small"> — solo se hace una vez</span></summary>
+        <ol class="small tg-pasos">
+          <li>Abre <a href="https://console.cloud.google.com/apis/library/gmail.googleapis.com?project=almacenamiento-de-documentos" target="_blank" rel="noopener">Gmail API</a> y pulsa <b>Habilitar</b>.</li>
+          <li>En <a href="https://console.cloud.google.com/auth/overview?project=almacenamiento-de-documentos" target="_blank" rel="noopener">Pantalla de consentimiento</a>: tipo <b>Externo</b>, en <i>Público</i> deja la app en <b>Prueba</b> y agrega como <b>usuarios de prueba</b> cada cuenta de Gmail que vas a conectar.</li>
+          <li>En <a href="https://console.cloud.google.com/auth/clients?project=almacenamiento-de-documentos" target="_blank" rel="noopener">Clientes</a> → <b>Crear cliente</b> → <i>Aplicación web</i> → en <i>Orígenes de JavaScript autorizados</i> pon <code>https://kirvytuby-sudo.github.io</code> → Crear.</li>
+          <li>Copia el <b>ID de cliente</b> y pégalo aquí:</li>
+        </ol>
+        <div class="row"><input id="gmClient" class="grow" placeholder="123456-abc.apps.googleusercontent.com" style="flex:1"><button class="btn primary" id="gmGuardarCfg">Guardar</button></div>
+        <p class="muted small" style="margin-top:8px">Google mostrará “app no verificada”: es normal en modo Prueba. Pulsa <i>Continuar</i>. El permiso es solo de lectura.</p>
+      </details>
+      <div class="card">
+        <div class="row between" style="margin-bottom:10px"><h3 style="margin:0">Cuentas de Gmail</h3><button class="btn primary sm" id="gmConectar">+ Conectar cuenta</button></div>
+        <p class="muted small" style="margin:0 0 10px">Por seguridad, Google da acceso por 1 hora: cuando entres a revisar, pulsa <b>🔑 Activar</b> en cada cuenta.</p>
+        <div id="gmCuentas" class="lista"></div>
+      </div>
+      <div class="card">
+        <h3>Revisar correos</h3>
+        <div class="gm-sel">
+          <label><span class="lbl">Desde</span><input type="date" id="gmDesde"></label>
+          <label style="flex:2"><span class="lbl">Filtro opcional (como en el buscador de Gmail)</span><input id="gmFiltro" placeholder="ej. -from:noreply@ o subject:estado"></label>
+        </div>
+        <div class="row" style="margin-top:10px">
+          <label class="chk small"><input type="checkbox" id="gmOmitirVistos" checked> Saltar correos ya importados</label>
+          <button class="btn primary" id="gmRevisar" disabled>🔎 Revisar</button>
+        </div>
+        <p id="gmMsg" class="msg"></p>
+      </div>
+      <div class="card hidden" id="gmResBox">
+        <div class="row between" style="margin-bottom:10px">
+          <div><h3 style="margin:0">Documentos encontrados</h3><p class="muted small" id="gmResInfo" style="margin:4px 0 0"></p></div>
+          <div class="row"><button class="btn sm" id="gmTodos">Marcar / desmarcar</button><button class="btn primary" id="gmImportar" disabled>⬇ Importar</button></div>
+        </div>
+        <label class="chk small" style="margin-bottom:10px"><input type="checkbox" id="gmRecordar" checked> Recordar los remitentes que asigne a mano (la próxima vez se clasifican solos)</label>
+        <div id="gmResultados" class="lista"></div>
+      </div>
+      <div class="card" id="gmFaltBox">
+        <div class="row between" style="margin-bottom:10px">
+          <div><h3 style="margin:0">📋 Qué falta</h3><p class="muted small" id="gmFInfo" style="margin:4px 0 0"></p></div>
+          <div class="row"><select id="gmFPer" style="width:auto"></select><button class="btn sm" id="gmFCopiar">Copiar lista</button></div>
+        </div>
+        <input id="gmFBuscar" placeholder="Buscar empresa" style="margin-bottom:10px">
+        <div id="gmFaltantes" class="lista"></div>
+      </div>
     </div>
 
     <!-- Actividad (solo el dueño) -->
@@ -275,6 +324,7 @@ import { firebaseConfig, ADMIN_EMAILS, DOMINIO_EMPRESAS, NOMBRE_DESPACHO, ALMACE
 import { iniciarActividad, cerrarActividad } from "./actividad.js";
 import { etiquetaPeriodo, periodoAnterior, checklistDe, opcionesTipo, estadoChecklist, opcionesPeriodoHTML, esOtros } from "./comun.js";
 import { iniciarPWA } from "./pwa.js";
+import { montarGmail } from "./gmail.js";
 import { leerAvisos, enviarAvisos, detectarChatTelegram, telegramEnviar, telegramBotUsuario, telegramEsperarCodigo } from "./avisos.js";
 iniciarPWA(document.getElementById("bInstalar"));
 
@@ -385,12 +435,13 @@ function errorIndice(e) {
   $("indiceMsg").classList.remove("hidden");
   $("listaArch").innerHTML = "";
 }
-function todoRender() { renderArchivos(); renderEmpresas(); stats(); renderActividad(); }
+function todoRender() { renderArchivos(); renderEmpresas(); stats(); renderActividad(); gmail?.refrescar(); }
 
 // ---------- Pestañas ----------
 document.querySelectorAll(".tab").forEach(b => b.onclick = () => {
   document.querySelectorAll(".tab").forEach(x => x.classList.toggle("on", x === b));
-  ["tBandeja","tEmpresas","tUsuarios","tActividad"].forEach(t => $(t).classList.toggle("hidden", t !== b.dataset.tab));
+  ["tBandeja","tEmpresas","tGmail","tUsuarios","tActividad"].forEach(t => $(t).classList.toggle("hidden", t !== b.dataset.tab));
+  if (b.dataset.tab === "tGmail") gmail.abrir();
 });
 const irBandeja = empId => { $("fEstado").value = ""; verEmpresa(empId); document.querySelector('[data-tab="tBandeja"]').click(); };
 
@@ -822,22 +873,22 @@ async function preparar(f) {
 }
 const PARTE = 600000;
 const aB64 = u8 => { let s = ""; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return btoa(s); };
-async function subirAEmpresa(empId, it, nota, periodo, categoria) {
+async function subirAEmpresa(empId, it, nota, periodo, categoria, extra = {}) {
   const p = await preparar(it.file);
   if (p.blob.size > MAX_MB * 1048576) throw new Error("Archivo muy grande");
-  const base = { nombre: p.nombre.slice(0, 200), tipo: p.tipo, nota, fecha: serverTimestamp(), revisado: true,
-    empresaId: empId, origen: "despacho", subidoPor: (auth.currentUser?.email || "").toLowerCase(), periodo, categoria };
+  const base = { nombre: p.nombre.slice(0, 200), tipo: p.tipo, nota, fecha: serverTimestamp(), revisado: extra.revisado ?? true,
+    empresaId: empId, origen: extra.origen || "despacho", subidoPor: (auth.currentUser?.email || "").toLowerCase(), periodo, categoria };
   if (ALMACENAMIENTO === "storage") {
     const limpio = p.nombre.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^\w.\-]+/g, "_").slice(-80);
     const ruta = `empresas/${empId}/${Date.now()}_${rnd(3)}_${limpio}`;
     const task = uploadBytesResumable(ref(storage(), ruta), p.blob, { contentType: p.tipo });
     await new Promise((ok, mal) => task.on("state_changed", s => aProgreso(it, s.bytesTransferred / s.totalBytes * 100), mal, ok));
     const url = await getDownloadURL(task.snapshot.ref);
-    await setDoc(doc(collection(db, "empresas", empId, "archivos")), { ...base, ruta, url, tamano: p.blob.size, almacen: "st" });
+    await setDoc(extra.id ? doc(db, "empresas", empId, "archivos", extra.id) : doc(collection(db, "empresas", empId, "archivos")), { ...base, ruta, url, tamano: p.blob.size, almacen: "st" });
   } else {
     const bytes = new Uint8Array(await p.blob.arrayBuffer());
     const n = Math.max(1, Math.ceil(bytes.length / PARTE));
-    const aRef = doc(collection(db, "empresas", empId, "archivos"));
+    const aRef = extra.id ? doc(db, "empresas", empId, "archivos", extra.id) : doc(collection(db, "empresas", empId, "archivos"));
     for (let i = 0; i < n; i++) {
       await setDoc(doc(aRef, "partes", String(i)), { d: aB64(bytes.subarray(i * PARTE, (i + 1) * PARTE)) });
       aProgreso(it, (i + 1) / n * 100);
@@ -1190,6 +1241,7 @@ function renderEmpresas() {
           <button class="btn sm" data-act="copiar" data-id="${e.id}">Copiar acceso</button>
           <button class="btn sm wa" data-act="wa" data-id="${e.id}">WhatsApp</button>
           <button class="btn sm" data-act="checklist" data-id="${e.id}">📋 Checklist${e.checklist?.length ? " (propio)" : ""}</button>
+          <button class="btn sm" data-act="correos" data-id="${e.id}" title="Correos o dominios desde los que esta empresa envía documentos">📧 Correos${e.correos?.length ? " (" + e.correos.length + ")" : ""}</button>
           <button class="btn sm" data-act="editar" data-id="${e.id}">Editar</button>
           <button class="btn sm" data-act="pin" data-id="${e.id}">Nuevo PIN</button>
           <button class="btn sm ${e.activo ? "danger" : ""}" data-act="activo" data-id="${e.id}">${e.activo ? "Desactivar" : "Activar"}</button>
@@ -1205,6 +1257,12 @@ $("listaEmp").onclick = async ev => {
     case "ver": pinVisible.has(e.id) ? pinVisible.delete(e.id) : pinVisible.add(e.id); renderEmpresas(); break;
     case "arch": irBandeja(e.id); break;
     case "checklist": abrirCk(e.id); break;
+    case "correos": {
+      const t = prompt(`Correos desde los que ${e.nombre} manda documentos (separados por coma).\nPara todo un dominio escribe @dominio.com`, (e.correos || []).join(", "));
+      if (t === null) return;
+      const l = [...new Set(t.split(/[,;\s]+/).map(x => x.trim().toLowerCase()).filter(x => /^[^@\s]*@[^@\s]+\.[^@\s]+$/.test(x)))];
+      await updateDoc(doc(db, "empresas", e.id), { correos: l }); toast(l.length ? `${l.length} correo(s) guardados` : "Correos borrados"); break;
+    }
     case "copiar": await navigator.clipboard.writeText(textoAcceso(e)); toast("Link y PIN copiados"); break;
     case "wa": window.open(`https://wa.me/${telWa(e.telefono)}?text=${encodeURIComponent(textoAcceso(e))}`, "_blank"); break;
     case "activo":
@@ -1231,6 +1289,10 @@ $("listaEmp").onclick = async ev => {
     }
   }
 };
+
+// ---------- Gmail ----------
+const gmail = montarGmail({ db, $, esc, toast, fmt, telWa, subir: subirAEmpresa,
+  empresas: () => empresas, checklist: e => ckDe(e), archivos: () => todos });
 
 $("fAlta").onsubmit = async ev => {
   ev.preventDefault();

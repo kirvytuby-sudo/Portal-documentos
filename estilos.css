@@ -150,3 +150,10 @@ img.logo{width:48px;height:48px;border-radius:14px;background:none;display:block
 .tg-pasos code{background:var(--card);padding:1px 6px;border-radius:6px}
 .tg-campos{display:grid;grid-template-columns:2fr 1fr auto;gap:8px;align-items:end}
 @media (max-width:760px){.tg-campos{grid-template-columns:1fr}}
+/* Módulo Gmail */
+.gm-sel{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+.gm-sel>*{flex:1;min-width:150px}
+.gm-sel select,.gm-sel input{width:100%}
+.gm-item{align-items:flex-start}
+.gm-item .chk{padding-top:4px}
+.gm-ok{opacity:.6}

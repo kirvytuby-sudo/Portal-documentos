@@ -62,6 +62,11 @@ service cloud.firestore {
       allow write: if isAdmin();
     }
 
+    // Módulo Gmail: configuración y correos ya importados (solo el panel)
+    match /gmail/{resto=**} {
+      allow read, write: if isAdmin();
+    }
+
     // Usuarios del panel: solo el dueño los administra
     match /admins/{correo} {
       allow read: if isAdmin() || (request.auth != null && request.auth.token.email == correo);

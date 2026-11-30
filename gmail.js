@@ -1,0 +1,390 @@
+// =====================================================================
+//  Módulo Gmail: lee los correos de varias cuentas, descomprime ZIP,
+//  clasifica por empresa / tipo / periodo, importa a la bandeja y
+//  dice qué le falta a cada empresa.
+//  Todo corre en el navegador: los permisos de Gmail son de solo lectura
+//  y el acceso dura 1 hora (luego se vuelve a "Activar" la cuenta).
+// =====================================================================
+import { doc, getDoc, setDoc, updateDoc, arrayUnion, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+import { etiquetaPeriodo, periodoAnterior, opcionesTipo, estadoChecklist, opcionesPeriodoHTML, esOtros } from "./comun.js";
+
+const SCOPE = "https://www.googleapis.com/auth/gmail.readonly";
+const API = "https://gmail.googleapis.com/gmail/v1/users/me/";
+const MESES = ["enero","febrero","marzo","abril","mayo","junio","julio","agosto","septiembre","octubre","noviembre","diciembre"];
+const MES_CORTO = ["ene","feb","mar","abr","may","jun","jul","ago","sep","oct","nov","dic"];
+const TIPOS = { pdf:"application/pdf", xml:"text/xml", csv:"text/csv", xls:"application/vnd.ms-excel",
+  xlsx:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", doc:"application/msword",
+  docx:"application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  jpg:"image/jpeg", jpeg:"image/jpeg", png:"image/png", heic:"image/heic", heif:"image/heif", webp:"image/webp", zip:"application/zip" };
+const extDe = n => (n.split(".").pop() || "").toLowerCase();
+const norm = s => String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+const clave = p => `${p.getFullYear()}-${String(p.getMonth() + 1).padStart(2, "0")}`;
+const sinSociedad = n => norm(n).replace(/[.,]/g, " ").replace(/\b(s ?a|s ?c|s ?de ?r ?l|de|c ?v|sapi|sas|cv|rl)\b/g, " ").replace(/\s+/g, " ").trim();
+
+export function montarGmail(ctx) {
+  const { db, $, esc, toast, fmt, empresas, checklist, archivos, subir, telWa } = ctx;
+  const cfgRef = doc(db, "gmail", "config");
+  let cfg = { clientId: "", cuentas: [], ultima: {} };
+  const tokens = new Map();          // correo → { t, exp }
+  let resultados = [];               // documentos encontrados
+  let trabajando = false;
+
+  // ---------- Carga de librerías ----------
+  let gisP, zipP;
+  const cargarGIS = () => gisP ??= new Promise((ok, mal) => {
+    if (window.google?.accounts?.oauth2) return ok();
+    const s = document.createElement("script"); s.src = "https://accounts.google.com/gsi/client";
+    s.onload = ok; s.onerror = () => mal(new Error("No cargó el inicio de sesión de Google")); document.head.appendChild(s);
+  });
+  const JSZip = () => zipP ??= import("https://cdn.jsdelivr.net/npm/jszip@3.10.1/+esm").then(m => m.default);
+
+  // ---------- Configuración ----------
+  async function cargarCfg() {
+    try { const s = await getDoc(cfgRef); cfg = { clientId: "", cuentas: [], ultima: {}, ...(s.data() || {}) }; }
+    catch (e) { console.error(e); $("gmMsg").textContent = "Sin permiso para leer la configuración: publica las reglas nuevas (firestore.rules)."; }
+    $("gmClient").value = cfg.clientId || "";
+    $("gmCfgBox").open = !cfg.clientId;
+    if (!$("gmDesde").value) $("gmDesde").value = fechaInicial();
+    pintarCuentas();
+  }
+  const guardarCfg = parcial => setDoc(cfgRef, parcial, { merge: true });
+  function fechaInicial() {
+    const fechas = Object.values(cfg.ultima || {}).map(x => x?.toDate?.()).filter(Boolean);
+    const d = fechas.length ? new Date(Math.min(...fechas) - 3 * 864e5) : (() => { const x = new Date(); x.setDate(1); x.setMonth(x.getMonth() - 1); return x; })();
+    return d.toISOString().slice(0, 10);
+  }
+  $("gmGuardarCfg").onclick = async () => {
+    const id = $("gmClient").value.trim();
+    if (!/\.apps\.googleusercontent\.com$/.test(id)) return toast("El ID de cliente termina en .apps.googleusercontent.com");
+    await guardarCfg({ clientId: id }); cfg.clientId = id; toast("ID de cliente guardado");
+  };
+
+  // ---------- Cuentas ----------
+  const activa = c => (tokens.get(c)?.exp || 0) > Date.now() + 60000;
+  function pintarCuentas() {
+    $("gmCuentas").innerHTML = cfg.cuentas.length ? cfg.cuentas.map(c => {
+      const t = tokens.get(c), ult = cfg.ultima?.[c.replace(/\./g, "_")]?.toDate?.();
+      return `<div class="item">
+        <div class="info"><div class="nm">${esc(c)}</div>
+          <div class="muted small">${activa(c) ? `🟢 Activa hasta ${new Date(t.exp).toLocaleTimeString("es-MX", { timeStyle: "short" })}` : "⚪ Sin activar"}${ult ? " · última revisión: " + fmt(ult) : ""}</div></div>
+        <div class="acciones">
+          ${activa(c) ? "" : `<button class="btn sm primary" data-gm="activar" data-c="${esc(c)}">🔑 Activar</button>`}
+          <button class="btn sm danger" data-gm="quitar" data-c="${esc(c)}">Quitar</button>
+        </div></div>`;
+    }).join("") : '<div class="card muted" style="text-align:center">Aún no conectas cuentas de Gmail.</div>';
+    const n = cfg.cuentas.filter(activa).length;
+    $("gmRevisar").disabled = trabajando || !n;
+    $("gmRevisar").textContent = n ? `🔎 Revisar ${n} cuenta${n > 1 ? "s" : ""} activa${n > 1 ? "s" : ""}` : "🔎 Activa al menos una cuenta";
+  }
+  setInterval(() => { if (!$("tGmail").classList.contains("hidden")) pintarCuentas(); }, 60000);
+
+  // Debe llamarse directo desde el clic (si no, el navegador bloquea la ventana de Google)
+  function pedirToken(hint) {
+    if (!cfg.clientId) { $("gmCfgBox").open = true; toast("Primero guarda el ID de cliente de Google (paso 1)."); return Promise.reject(new Error("sin clientId")); }
+    if (!window.google?.accounts?.oauth2) { cargarGIS(); toast("Cargando Google… vuelve a dar clic en un segundo."); return Promise.reject(new Error("gis")); }
+    return new Promise((ok, mal) => {
+      const cli = google.accounts.oauth2.initTokenClient({
+        client_id: cfg.clientId, scope: SCOPE, hint: hint || undefined, prompt: hint ? "" : "select_account consent",
+        callback: r => r.error ? mal(new Error(r.error_description || r.error)) : ok(r),
+        error_callback: e => mal(new Error(e.type === "popup_closed" ? "Cerraste la ventana de Google" : (e.message || e.type)))
+      });
+      cli.requestAccessToken();
+    }).then(async r => {
+      if (!google.accounts.oauth2.hasGrantedAllScopes(r, SCOPE)) throw new Error("No se dio permiso para leer el correo (marca la casilla de Gmail).");
+      const perfil = await (await fetch(API + "profile", { headers: { Authorization: "Bearer " + r.access_token } })).json();
+      const correo = (perfil.emailAddress || "").toLowerCase();
+      if (!correo) throw new Error(perfil.error?.message || "No se pudo leer la cuenta (¿activaste la Gmail API?)");
+      tokens.set(correo, { t: r.access_token, exp: Date.now() + (r.expires_in || 3600) * 1000 });
+      return correo;
+    });
+  }
+  $("gmConectar").onclick = () => pedirToken().then(async correo => {
+    if (!cfg.cuentas.includes(correo)) { cfg.cuentas.push(correo); await guardarCfg({ cuentas: cfg.cuentas }); }
+    toast("Cuenta conectada: " + correo); pintarCuentas();
+  }).catch(e => e.message !== "gis" && e.message !== "sin clientId" && toast(e.message));
+  $("gmCuentas").onclick = async ev => {
+    const b = ev.target.closest("[data-gm]"); if (!b) return;
+    const c = b.dataset.c;
+    if (b.dataset.gm === "activar") return pedirToken(c).then(correo => {
+      if (correo !== c) toast(`Entraste con ${correo}, no con ${c}. Vuelve a intentar con la cuenta correcta.`);
+      if (!cfg.cuentas.includes(correo)) { cfg.cuentas.push(correo); guardarCfg({ cuentas: cfg.cuentas }); }
+      pintarCuentas();
+    }).catch(e => e.message !== "gis" && toast(e.message));
+    if (b.dataset.gm === "quitar" && confirm(`¿Quitar ${c}? Ya no se revisará esa cuenta.`)) {
+      const t = tokens.get(c); if (t && window.google?.accounts?.oauth2) google.accounts.oauth2.revoke(t.t, () => {});
+      tokens.delete(c); cfg.cuentas = cfg.cuentas.filter(x => x !== c);
+      await guardarCfg({ cuentas: cfg.cuentas }); pintarCuentas();
+    }
+  };
+
+  // ---------- Lectura de Gmail ----------
+  async function api(cuenta, ruta) {
+    const r = await fetch(API + ruta, { headers: { Authorization: "Bearer " + tokens.get(cuenta)?.t } });
+    if (r.status === 401) { tokens.delete(cuenta); throw new Error(`El acceso a ${cuenta} venció: vuelve a "Activar".`); }
+    if (r.status === 429) { await new Promise(x => setTimeout(x, 2000)); return api(cuenta, ruta); }
+    const j = await r.json(); if (!r.ok) throw new Error(j.error?.message || "Gmail " + r.status);
+    return j;
+  }
+  const b64u = s => { const b = atob(s.replace(/-/g, "+").replace(/_/g, "/")); const u = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); return u; };
+  const adjuntos = (p, out = []) => { if (p.filename && (p.body?.attachmentId || p.body?.data)) out.push(p); (p.parts || []).forEach(x => adjuntos(x, out)); return out; };
+  const cab = (m, n) => (m.payload?.headers || []).find(h => h.name.toLowerCase() === n)?.value || "";
+
+  async function expandirZip(bytes, nombreZip, nivel = 0) {
+    const Z = await JSZip(), zip = await Z.loadAsync(bytes), out = [];
+    for (const e of Object.values(zip.files)) {
+      if (e.dir || /(^|\/)(__MACOSX|\.)/.test(e.name)) continue;
+      const nombre = e.name.split("/").pop(), datos = await e.async("uint8array");
+      if (extDe(nombre) === "zip" && nivel < 2) { out.push(...await expandirZip(datos, nombre, nivel + 1)); continue; }
+      if (!TIPOS[extDe(nombre)]) continue;
+      out.push({ nombre, bytes: datos, zip: nombreZip });
+    }
+    return out;
+  }
+
+  $("gmRevisar").onclick = async () => {
+    const cuentas = cfg.cuentas.filter(activa); if (!cuentas.length || trabajando) return;
+    const desde = $("gmDesde").value; if (!desde) return toast("Elige desde qué fecha revisar");
+    trabajando = true; pintarCuentas(); resultados = []; pintarResultados();
+    const q = `has:attachment after:${desde.replace(/-/g, "/")} -in:sent -in:chats ${$("gmFiltro").value.trim()}`;
+    const errores = [];
+    for (const cuenta of cuentas) {
+      try {
+        $("gmMsg").textContent = `Buscando en ${cuenta}…`;
+        let ids = [], page = "";
+        do {
+          const j = await api(cuenta, `messages?maxResults=100&q=${encodeURIComponent(q)}${page ? "&pageToken=" + page : ""}`);
+          ids.push(...(j.messages || []).map(m => m.id)); page = j.nextPageToken;
+        } while (page && ids.length < 1000);
+        let i = 0;
+        for (const id of ids) {
+          i++; $("gmMsg").textContent = `${cuenta}: correo ${i} de ${ids.length}…`;
+          if ($("gmOmitirVistos").checked && (await getDoc(doc(db, "gmail", "config", "vistos", vistoId(cuenta, id)))).exists()) continue;
+          const m = await api(cuenta, `messages/${id}?format=full`);
+          const deTxt = cab(m, "from"), de = (deTxt.match(/<([^>]+)>/)?.[1] || deTxt).trim().toLowerCase();
+          const base = { cuenta, msgId: id, de, deNombre: deTxt.replace(/<[^>]+>/, "").replace(/"/g, "").trim(), asunto: cab(m, "subject"), fechaCorreo: new Date(+m.internalDate) };
+          for (const p of adjuntos(m.payload)) {
+            const bytes = p.body.data ? b64u(p.body.data) : b64u((await api(cuenta, `messages/${id}/attachments/${p.body.attachmentId}`)).data);
+            if (extDe(p.filename) === "zip" || /zip/.test(p.mimeType)) {
+              try { (await expandirZip(bytes, p.filename)).forEach(x => resultados.push(clasificar({ ...base, ...x }))); }
+              catch (e) { resultados.push(clasificar({ ...base, nombre: p.filename, bytes, error: "ZIP dañado o con contraseña" })); }
+            } else if (TIPOS[extDe(p.filename)]) resultados.push(clasificar({ ...base, nombre: p.filename, bytes }));
+          }
+          if (i % 5 === 0) pintarResultados();
+        }
+        await guardarCfg({ ultima: { [cuenta.replace(/\./g, "_")]: serverTimestamp() } });
+      } catch (e) { console.error(e); errores.push(e.message); }
+    }
+    trabajando = false;
+    await cargarCfg();
+    pintarResultados();
+    $("gmMsg").textContent = (resultados.length ? `✓ ${resultados.length} documento${resultados.length > 1 ? "s" : ""} encontrados. Revisa la clasificación e importa.` : "No hay documentos nuevos en ese periodo.")
+      + (errores.length ? " ⚠ " + errores.join(" · ") : "");
+  };
+  const vistoId = (cuenta, id) => (cuenta + "_" + id).replace(/[^\w@.-]/g, "_");
+
+  // ---------- Clasificación ----------
+  function leerCfdi(bytes) {
+    try {
+      const x = new DOMParser().parseFromString(new TextDecoder().decode(bytes), "text/xml");
+      const g = n => x.getElementsByTagNameNS("*", n)[0];
+      const c = g("Comprobante"); if (!c) return null;
+      return { fecha: c.getAttribute("Fecha") || "", tipo: c.getAttribute("TipoDeComprobante") || "",
+        emisor: (g("Emisor")?.getAttribute("Rfc") || "").toUpperCase(), receptor: (g("Receptor")?.getAttribute("Rfc") || "").toUpperCase(),
+        total: c.getAttribute("Total") || "", nomEmisor: g("Emisor")?.getAttribute("Nombre") || "" };
+    } catch { return null; }
+  }
+  function periodoDeTexto(t, ref) {
+    const s = norm(t);
+    let m = s.match(/(20\d\d)[-_. /]?(0[1-9]|1[0-2])(?!\d)/); if (m) return `${m[1]}-${m[2]}`;
+    m = s.match(/(?<!\d)(0[1-9]|1[0-2])[-_. /](20\d\d)/); if (m) return `${m[2]}-${m[1]}`;
+    for (let i = 0; i < 12; i++) {
+      const r = new RegExp(`\\b(${MESES[i]}|${MES_CORTO[i]})\\b[^\\d]{0,6}(20\\d\\d|\\d\\d)?`).exec(s);
+      if (r) {
+        let y = r[2] ? (r[2].length === 2 ? "20" + r[2] : r[2]) : String(ref.getFullYear() - (i > ref.getMonth() ? 1 : 0));
+        return `${y}-${String(i + 1).padStart(2, "0")}`;
+      }
+    }
+    return null;
+  }
+  function itemDe(lista, patron) { return lista.find(x => !esOtros(x) && patron.test(norm(x))); }
+  function categoria(lista, texto, cfdi, emp) {
+    const t = norm(texto);
+    if (cfdi) {
+      if (cfdi.tipo === "N" || /nomina/.test(t)) { const n = itemDe(lista, /nomin/); if (n) return n; }
+      const rfc = (emp?.rfc || "").toUpperCase();
+      if (rfc && cfdi.emisor === rfc) { const e = itemDe(lista, /emitid|venta|ingreso/); if (e) return e; }
+      if (rfc && cfdi.receptor === rfc) { const r = itemDe(lista, /recibid|compra|gasto|proveedor/); if (r) return r; }
+      const f = itemDe(lista, /factur|xml|cfdi/); if (f) return f;
+    }
+    if (/estado.?de.?cuenta|edo\.? ?de ?cta|edo\.? ?cta|edocta|estadocuenta|statement/.test(t)) { const e = itemDe(lista, /estado|banco|cuenta/); if (e) return e; }
+    if (/nomina|recibo.?de.?nomina|lista.?de.?raya/.test(t)) { const n = itemDe(lista, /nomin/); if (n) return n; }
+    if (/imss|sua|idse|infonavit/.test(t)) { const n = itemDe(lista, /imss|sua|seguro/); if (n) return n; }
+    if (/declaraci|acuse|opinion.?de.?cumpl|sat\b/.test(t)) { const n = itemDe(lista, /declara|acuse|sat|impuesto/); if (n) return n; }
+    // Genérico: todas las palabras del renglón del checklist aparecen en el texto
+    const g = lista.find(x => !esOtros(x) && norm(x).split(/\W+/).filter(w => w.length > 3).every(w => t.includes(w.slice(0, -1))));
+    return g || opcionesTipo(lista).find(esOtros);
+  }
+  function empresaDe(r, cfdi) {
+    const lista = [...empresas().values()].filter(e => e.activo);
+    if (cfdi) {
+      const e = lista.find(e => e.rfc && (e.rfc.toUpperCase() === cfdi.receptor || e.rfc.toUpperCase() === cfdi.emisor));
+      if (e) return [e, "RFC del XML"];
+    }
+    const dom = r.de.split("@")[1] || "";
+    let e = lista.find(e => (e.correos || []).some(c => norm(c) === r.de));
+    if (e) return [e, "remitente"];
+    e = lista.find(e => (e.correos || []).some(c => c.startsWith("@") && norm(c).slice(1) === dom));
+    if (e) return [e, "dominio"];
+    const texto = norm(`${r.asunto} ${r.nombre} ${r.zip || ""} ${r.deNombre}`), textoU = texto.toUpperCase();
+    e = lista.find(e => e.rfc && e.rfc.length >= 12 && textoU.includes(e.rfc.toUpperCase()));
+    if (e) return [e, "RFC en el texto"];
+    e = lista.filter(e => sinSociedad(e.nombre).length >= 4).sort((a, b) => sinSociedad(b.nombre).length - sinSociedad(a.nombre).length)
+      .find(e => texto.includes(sinSociedad(e.nombre)));
+    if (e) return [e, "nombre"];
+    return [null, ""];
+  }
+  let sec = 0;
+  function clasificar(r) {
+    const cfdi = extDe(r.nombre) === "xml" ? leerCfdi(r.bytes) : null;
+    const [emp, por] = empresaDe(r, cfdi);
+    const texto = `${r.asunto} ${r.nombre} ${r.zip || ""}`;
+    const per = (cfdi?.fecha && /^\d{4}-\d\d/.test(cfdi.fecha) ? cfdi.fecha.slice(0, 7) : null)
+      || periodoDeTexto(`${r.nombre} ${r.zip || ""}`, r.fechaCorreo) || periodoDeTexto(r.asunto, r.fechaCorreo)
+      || (() => { const d = new Date(r.fechaCorreo); d.setDate(1); d.setMonth(d.getMonth() - 1); return clave(d); })();
+    return { ...r, n: ++sec, cfdi, empId: emp?.id || "", por, manual: false, periodo: per,
+      categoria: emp ? categoria(checklist(emp), texto, cfdi, emp) : "", incluir: !r.error && !!emp, estado: "" };
+  }
+
+  // ---------- Resultados ----------
+  const tamTxt = b => b < 1048576 ? (b / 1024).toFixed(0) + " KB" : (b / 1048576).toFixed(1) + " MB";
+  function pintarResultados() {
+    const box = $("gmResultados");
+    $("gmResBox").classList.toggle("hidden", !resultados.length);
+    if (!resultados.length) { box.innerHTML = ""; return; }
+    const sinEmp = resultados.filter(r => !r.empId && r.estado !== "ok").length;
+    const pend = resultados.filter(r => r.incluir && r.estado !== "ok").length;
+    $("gmResInfo").innerHTML = `${resultados.length} documentos · <b>${pend}</b> listos para importar` + (sinEmp ? ` · <span class="falta-txt">${sinEmp} sin empresa (elígela a mano)</span>` : "");
+    $("gmImportar").disabled = trabajando || !pend;
+    $("gmImportar").textContent = pend ? `⬇ Importar ${pend} a la bandeja` : "⬇ Importar";
+    const emps = [...empresas().values()].filter(e => e.activo).sort((a, b) => a.nombre.localeCompare(b.nombre, "es"));
+    const orden = [...resultados].sort((a, b) => (!!a.empId - !!b.empId) || (empresas().get(a.empId)?.nombre || "").localeCompare(empresas().get(b.empId)?.nombre || "", "es"));
+    box.innerHTML = orden.map(r => {
+      const e = empresas().get(r.empId), lista = e ? opcionesTipo(checklist(e)) : [];
+      if (r.categoria && e && !lista.includes(r.categoria)) lista.push(r.categoria);
+      return `<div class="item gm-item ${r.empId ? "" : "nuevo"} ${r.estado === "ok" ? "gm-ok" : ""}" data-n="${r.n}">
+        <label class="chk"><input type="checkbox" data-f="incluir" ${r.incluir ? "checked" : ""} ${r.estado === "ok" || r.error ? "disabled" : ""}></label>
+        <div class="info">
+          <div class="nm">${esc(r.nombre)} <span class="muted small">${tamTxt(r.bytes.length)}</span>
+            ${r.zip ? `<span class="tag gris">📦 de ${esc(r.zip)}</span>` : ""}
+            ${r.cfdi ? `<span class="tag azul">CFDI ${esc(r.cfdi.tipo)} ${r.cfdi.total ? "$" + esc(r.cfdi.total) : ""}</span>` : ""}
+            ${r.estado === "ok" ? '<span class="tag ok">✓ Importado</span>' : r.estado === "dup" ? '<span class="tag gris">Ya estaba</span>' : r.estado ? `<span class="tag off">${esc(r.estado)}</span>` : ""}
+            ${r.error ? `<span class="tag off">${esc(r.error)}</span>` : ""}</div>
+          <div class="muted small">De ${esc(r.deNombre || r.de)} &lt;${esc(r.de)}&gt; · ${esc(r.asunto || "(sin asunto)")} · ${r.fechaCorreo.toLocaleDateString("es-MX")} · 📧 ${esc(r.cuenta)}</div>
+          <div class="gm-sel">
+            <select data-f="empId"><option value="">— Elegir empresa —</option>${emps.map(x => `<option value="${x.id}" ${x.id === r.empId ? "selected" : ""}>${esc(x.nombre)}</option>`).join("")}</select>
+            <select data-f="categoria" ${e ? "" : "disabled"}>${lista.map(t => `<option ${t === r.categoria ? "selected" : ""}>${esc(t)}</option>`).join("")}</select>
+            <select data-f="periodo">${opcionesPeriodoHTML(r.periodo)}${opcionesPeriodoHTML("").includes(`"${r.periodo}"`) ? "" : `<option value="${r.periodo}" selected>${etiquetaPeriodo(r.periodo)}</option>`}</select>
+          </div>
+          ${r.por ? `<div class="muted small">Empresa detectada por ${esc(r.por)}</div>` : ""}
+        </div></div>`;
+    }).join("");
+  }
+  $("gmResultados").onchange = ev => {
+    const el = ev.target.closest("[data-f]"), it = el && resultados.find(r => r.n === +el.closest("[data-n]").dataset.n); if (!it) return;
+    if (el.dataset.f === "incluir") it.incluir = el.checked;
+    else if (el.dataset.f === "empId") {
+      it.empId = el.value; it.manual = true; it.por = el.value ? "elección manual" : "";
+      const e = empresas().get(it.empId);
+      it.categoria = e ? categoria(checklist(e), `${it.asunto} ${it.nombre} ${it.zip || ""}`, it.cfdi, e) : "";
+      it.incluir = !!e && !it.error;
+      // Mismo remitente sin empresa → aplicar la misma elección
+      resultados.filter(r => r !== it && !r.empId && r.de === it.de && r.estado !== "ok").forEach(r => {
+        r.empId = it.empId; r.manual = true; r.por = "mismo remitente"; r.incluir = !!e && !r.error;
+        r.categoria = e ? categoria(checklist(e), `${r.asunto} ${r.nombre} ${r.zip || ""}`, r.cfdi, e) : "";
+      });
+    } else it[el.dataset.f] = el.value;
+    pintarResultados();
+  };
+  $("gmTodos").onclick = () => { const v = !resultados.every(r => r.incluir || !r.empId || r.estado === "ok"); resultados.forEach(r => { if (r.empId && !r.error && r.estado !== "ok") r.incluir = v; }); pintarResultados(); };
+
+  async function huella(r) {
+    const h = await crypto.subtle.digest("SHA-1", new TextEncoder().encode(`${r.cuenta}|${r.msgId}|${r.zip || ""}|${r.nombre}`));
+    return "gm_" + [...new Uint8Array(h)].slice(0, 12).map(x => x.toString(16).padStart(2, "0")).join("");
+  }
+  $("gmImportar").onclick = async () => {
+    const lista = resultados.filter(r => r.incluir && r.empId && r.estado !== "ok"); if (!lista.length) return;
+    trabajando = true; pintarResultados(); pintarCuentas();
+    let ok = 0, dup = 0, mal = 0; const recordar = new Map();
+    for (const r of lista) {
+      $("gmMsg").textContent = `Importando ${ok + dup + mal + 1} de ${lista.length}…`;
+      try {
+        const id = await huella(r);
+        if ((await getDoc(doc(db, "empresas", r.empId, "archivos", id))).exists()) { r.estado = "dup"; dup++; continue; }
+        const file = new File([r.bytes], r.nombre, { type: TIPOS[extDe(r.nombre)] || "application/octet-stream" });
+        const nota = `📧 ${r.deNombre || r.de} · ${r.asunto || "(sin asunto)"}${r.zip ? " · de " + r.zip : ""}`.slice(0, 300);
+        await subir(r.empId, { file, pct: 0 }, nota, r.periodo, r.categoria, { id, revisado: false, origen: "gmail" });
+        r.estado = "ok"; ok++;
+        if (r.manual && $("gmRecordar").checked) (recordar.get(r.empId) ?? recordar.set(r.empId, new Set()).get(r.empId)).add(r.de);
+      } catch (e) { console.error(e); r.estado = e.message === "Archivo muy grande" ? "Muy grande" : "Error"; mal++; }
+    }
+    // Remitentes aprendidos y correos ya procesados
+    for (const [empId, s] of recordar) {
+      const ya = empresas().get(empId)?.correos || [];
+      const nuevos = [...s].filter(c => c && !ya.includes(c));
+      if (nuevos.length) await updateDoc(doc(db, "empresas", empId), { correos: arrayUnion(...nuevos) }).catch(console.error);
+    }
+    const msgs = new Set(resultados.filter(r => r.estado === "ok" || r.estado === "dup").map(r => r.cuenta + "|" + r.msgId));
+    for (const k of msgs) {
+      const [cuenta, msgId] = k.split("|");
+      if (resultados.some(r => r.cuenta === cuenta && r.msgId === msgId && r.estado !== "ok" && r.estado !== "dup" && !r.error)) continue;
+      await setDoc(doc(db, "gmail", "config", "vistos", vistoId(cuenta, msgId)), { cuenta, msgId, fecha: serverTimestamp() }).catch(console.error);
+    }
+    trabajando = false; pintarResultados(); pintarCuentas(); pintarFaltantes();
+    $("gmMsg").textContent = `✓ ${ok} importados${dup ? `, ${dup} ya estaban` : ""}${mal ? `, ${mal} con error` : ""}. Abajo ves lo que falta.`;
+    if (ok) $("gmFaltBox").scrollIntoView({ behavior: "smooth" });
+  };
+
+  // ---------- Qué falta ----------
+  $("gmFPer").innerHTML = opcionesPeriodoHTML(periodoAnterior());
+  $("gmFPer").onchange = () => pintarFaltantes();
+  $("gmFBuscar").oninput = () => pintarFaltantes();
+  function faltantes() {
+    const per = $("gmFPer").value, porEmp = {};
+    archivos().forEach(a => (porEmp[a.empresaId] ??= []).push(a));
+    return [...empresas().values()].filter(e => e.activo).map(e => {
+      const c = estadoChecklist(checklist(e), porEmp[e.id] || [], per);
+      return { e, tot: c.length, faltan: c.filter(x => !x.ok).map(x => x.item) };
+    }).filter(x => x.faltan.length).sort((a, b) => a.e.nombre.localeCompare(b.e.nombre, "es"));
+  }
+  const textoFalta = (x, per) => `Hola, ${x.e.nombre}. Para cerrar ${etiquetaPeriodo(per)} aún nos falta:\n${x.faltan.map(f => "• " + f).join("\n")}\n\n¡Gracias!`;
+  function pintarFaltantes() {
+    const per = $("gmFPer").value, txt = norm($("gmFBuscar").value.trim()), todas = faltantes();
+    const lista = todas.filter(x => !txt || norm(x.e.nombre + " " + (x.e.rfc || "")).includes(txt));
+    const activas = [...empresas().values()].filter(e => e.activo).length;
+    $("gmFInfo").textContent = `${activas - todas.length} de ${activas} empresas completas en ${etiquetaPeriodo(per)}`;
+    $("gmFaltantes").innerHTML = lista.length ? lista.map(x => `<div class="item">
+      <div class="info"><div class="nm">${esc(x.e.nombre)} <span class="tag ${x.faltan.length === x.tot ? "falta" : "warn"}">${x.tot - x.faltan.length}/${x.tot}</span></div>
+        <div class="small falta-txt">Falta: ${esc(x.faltan.join(", "))}</div></div>
+      <div class="acciones">
+        <button class="btn sm" data-fc="${x.e.id}">Copiar</button>
+        ${x.e.telefono ? `<button class="btn sm wa" data-fw="${x.e.id}">WhatsApp</button>` : ""}
+      </div></div>`).join("") : `<div class="card muted" style="text-align:center">${todas.length ? "Ninguna coincide." : "🎉 Todas las empresas activas están completas."}</div>`;
+  }
+  $("gmFaltantes").onclick = async ev => {
+    const per = $("gmFPer").value, x = faltantes().find(f => f.e.id === (ev.target.dataset.fc || ev.target.dataset.fw)); if (!x) return;
+    if (ev.target.dataset.fc) { await navigator.clipboard.writeText(textoFalta(x, per)); toast("Mensaje copiado"); }
+    else window.open(`https://wa.me/${telWa(x.e.telefono)}?text=${encodeURIComponent(textoFalta(x, per))}`, "_blank");
+  };
+  $("gmFCopiar").onclick = async () => {
+    const per = $("gmFPer").value, l = faltantes();
+    await navigator.clipboard.writeText(`Faltantes de ${etiquetaPeriodo(per)}\n\n` + l.map(x => `${x.e.nombre}: ${x.faltan.join(", ")}`).join("\n"));
+    toast(`Lista de ${l.length} empresas copiada`);
+  };
+
+  // ---------- Entrada a la pestaña ----------
+  let listo = false;
+  return {
+    abrir() { cargarGIS().catch(e => toast(e.message)); if (!listo) { listo = true; cargarCfg(); } pintarCuentas(); pintarFaltantes(); },
+    refrescar() { if (!$("tGmail").classList.contains("hidden")) { pintarFaltantes(); if (resultados.length && !trabajando) pintarResultados(); } }
+  };
+}
