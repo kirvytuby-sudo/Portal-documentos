@@ -136,11 +136,74 @@ export function montarGmail(ctx) {
     for (const e of Object.values(zip.files)) {
       if (e.dir || /(^|\/)(__MACOSX|\.)/.test(e.name)) continue;
       const nombre = e.name.split("/").pop(), datos = await e.async("uint8array");
-      if (extDe(nombre) === "zip" && nivel < 2) { out.push(...await expandirZip(datos, nombre, nivel + 1)); continue; }
+      if (extDe(nombre) === "zip" && nivel < 2) { (await expandirZip(datos, nombre, nivel + 1)).forEach(x => out.push({ ...x, ruta: e.name + "/" + x.ruta })); continue; }
       if (!TIPOS[extDe(nombre)]) continue;
-      out.push({ nombre, bytes: datos, zip: nombreZip });
+      out.push({ nombre, ruta: e.name, bytes: datos, zip: nombreZip });
     }
     return out;
+  }
+
+  // ---------- Leer el contenido de los archivos (PDF, Excel, Word, XML, CSV) ----------
+  const cargarScript = (src, glob) => new Promise((ok, mal) => {
+    if (window[glob]) return ok(window[glob]);
+    const s = document.createElement("script"); s.src = src; s.onload = () => ok(window[glob]); s.onerror = () => mal(new Error("No cargó " + src)); document.head.appendChild(s);
+  });
+  let pdfP, xlsP;
+  const PDFJS = () => pdfP ??= cargarScript("https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js", "pdfjsLib")
+    .then(p => { p.GlobalWorkerOptions.workerSrc = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js"; return p; });
+  const XLSX = () => xlsP ??= cargarScript("https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js", "XLSX");
+  async function textoDe(nombre, bytes) {
+    const x = extDe(nombre);
+    try {
+      if (x === "pdf") {
+        const d = await (await PDFJS()).getDocument({ data: bytes.slice() }).promise; let t = "";
+        for (let i = 1; i <= Math.min(d.numPages, 3); i++) t += (await (await d.getPage(i)).getTextContent()).items.map(it => it.str).join(" ") + "\n";
+        d.destroy(); return t.slice(0, 40000);
+      }
+      if (["xml", "csv", "txt"].includes(x)) return new TextDecoder().decode(bytes.subarray(0, 300000));
+      if (["xlsx", "xls"].includes(x)) {
+        const X = await XLSX(), wb = X.read(bytes, { type: "array", sheetRows: 300 });
+        return wb.SheetNames.slice(0, 4).map(n => X.utils.sheet_to_csv(wb.Sheets[n])).join("\n").slice(0, 40000);
+      }
+      if (x === "docx") {
+        const z = await (await JSZip()).loadAsync(bytes);
+        return ((await z.file("word/document.xml")?.async("string")) || "").replace(/<[^>]+>/g, " ").slice(0, 40000);
+      }
+    } catch (e) { console.warn("No se pudo leer", nombre, e); }
+    return "";
+  }
+  // Busca dentro del texto referencias de cada empresa y elige la que más coincide
+  function empresaPorContenido(texto) {
+    if (!texto || texto.length < 20) return { e: null };
+    const T = texto.toUpperCase(), Tj = T.replace(/[\s-]/g, ""), n = " " + norm(texto).replace(/[^a-z0-9& ]/g, " ").replace(/\s+/g, " ") + " ";
+    const pts = [];
+    for (const e of [...empresas().values()].filter(e => e.activo)) {
+      let p = 0; const por = new Set();
+      if (e.rfc && e.rfc.length >= 12 && Tj.includes(e.rfc.toUpperCase())) { p += 10; por.add("RFC"); }
+      if ((e.regPatronal || []).some(r => r.length >= 8 && Tj.includes(r))) { p += 10; por.add("registro patronal"); }
+      if ((e.cuentas || []).some(c => c.length >= 6 && Tj.includes(c))) { p += 8; por.add("cuenta bancaria"); }
+      const nom = sinSociedad(e.nombre);
+      if (nom.length >= 4 && n.includes(" " + nom + " ")) { p += 6; por.add("nombre"); }
+      if ((e.alias || []).some(a => { a = sinSociedad(a); return a.length >= 4 && n.includes(" " + a + " "); })) { p += 5; por.add("otro nombre"); }
+      if (p) pts.push({ e, p, por: [...por].join(" + ") });
+    }
+    pts.sort((a, b) => b.p - a.p);
+    if (!pts.length) return { e: null };
+    if (pts[1] && pts[1].p === pts[0].p) return { e: null, posibles: pts.filter(x => x.p === pts[0].p).map(x => x.e.nombre) };
+    return { e: pts[0].e, por: "contenido (" + pts[0].por + ")" };
+  }
+  // Palabras clave del contenido que ayudan a saber el tipo de documento
+  function pistas(texto) {
+    const t = norm(texto).slice(0, 15000), out = [];
+    if (/estado de cuenta|saldo anterior|saldo inicial|resumen de movimientos/.test(t)) out.push("estado de cuenta");
+    if (/sipare|cuotas obrero|registro patronal|imss|infonavit|sua\b/.test(t)) out.push("imss sua sipare");
+    if (/recibo de nomina|percepciones|deducciones/.test(t)) out.push("nomina");
+    if (/declaracion|acuse de recibo|opinion de cumplimiento/.test(t)) out.push("declaracion acuse sat");
+    return out.join(" ");
+  }
+  async function analizar(r) {
+    if (!r.error && ["pdf", "xlsx", "xls", "csv", "txt", "docx"].includes(extDe(r.nombre))) r.texto = await textoDe(r.nombre, r.bytes);
+    return clasificar(r);
   }
 
   // ---------- Filtros: publicidad / apps / bloqueados / solo empresas ----------
@@ -202,24 +265,18 @@ export function montarGmail(ctx) {
           const bajar = async p => {
             const bytes = p.body.data ? b64u(p.body.data) : b64u((await api(cuenta, `messages/${id}/attachments/${p.body.attachmentId}`)).data);
             if (esZip(p)) {
-              try { return (await expandirZip(bytes, p.filename)).map(x => clasificar({ ...base, ...x })); }
+              let dentro;
+              try { dentro = await expandirZip(bytes, p.filename); }
               catch (e) { return [clasificar({ ...base, nombre: p.filename, bytes, error: "ZIP dañado o con contraseña" })]; }
+              const out = []; for (const x of dentro) out.push(await analizar({ ...base, ...x })); return out;
             }
-            return TIPOS[extDe(p.filename)] ? [clasificar({ ...base, nombre: p.filename, bytes })] : [];
+            return TIPOS[extDe(p.filename)] ? [await analizar({ ...base, nombre: p.filename, bytes })] : [];
           };
+          // Se lee cada archivo (también dentro de los ZIP) para reconocer a qué empresa pertenece
           let items = [];
-          // Si no se reconoce, primero solo se abren XML y ZIP para buscar el RFC de alguna empresa
-          for (const p of adj) if (relacionado || esXml(p) || esZip(p)) items.push(...await bajar(p));
-          if (soloEmp) {
-            const ref = items.find(x => x.empId);
-            if (!ref) { ocultos.otros++; continue; }
-            if (!relacionado) for (const p of adj) if (!esXml(p) && !esZip(p)) items.push(...await bajar(p));
-            const e = empresas().get(ref.empId);
-            items.forEach(x => { if (!x.empId) {
-              x.empId = ref.empId; x.por = "mismo correo"; x.incluir = !x.error;
-              x.categoria = categoria(checklist(e), `${x.asunto} ${x.nombre} ${x.zip || ""}`, x.cfdi, e);
-            } });
-          }
+          for (const p of adj) items.push(...await bajar(p));
+          heredarEmpresa(items);
+          if (soloEmp && !relacionado && !items.some(x => x.empId)) { ocultos.otros++; continue; }
           resultados.push(...items);
           if (i % 5 === 0) pintarResultados();
         }
@@ -271,7 +328,7 @@ export function montarGmail(ctx) {
     }
     if (/estado.?de.?cuenta|edo\.? ?de ?cta|edo\.? ?cta|edocta|estadocuenta|statement/.test(t)) { const e = itemDe(lista, /estado|banco|cuenta/); if (e) return e; }
     if (/nomina|recibo.?de.?nomina|lista.?de.?raya/.test(t)) { const n = itemDe(lista, /nomin/); if (n) return n; }
-    if (/imss|sua|idse|infonavit/.test(t)) { const n = itemDe(lista, /imss|sua|seguro/); if (n) return n; }
+    if (/imss|sua|idse|infonavit|sipare/.test(t)) { const n = itemDe(lista, /imss|sua|seguro/); if (n) return n; }
     if (/declaraci|acuse|opinion.?de.?cumpl|sat\b/.test(t)) { const n = itemDe(lista, /declara|acuse|sat|impuesto/); if (n) return n; }
     // Genérico: todas las palabras del renglón del checklist aparecen en el texto
     const g = lista.find(x => !esOtros(x) && norm(x).split(/\W+/).filter(w => w.length > 3).every(w => t.includes(w.slice(0, -1))));
@@ -282,6 +339,15 @@ export function montarGmail(ctx) {
     if (cfdi) {
       const e = lista.find(e => e.rfc && (e.rfc.toUpperCase() === cfdi.receptor || e.rfc.toUpperCase() === cfdi.emisor));
       if (e) return [e, "RFC del XML"];
+    }
+    // 1) Lo que dice el propio documento (RFC, registro patronal, cuenta, nombre)
+    const c = empresaPorContenido(r.texto);
+    if (c.e) return [c.e, c.por];
+    if (c.posibles) r.posibles = c.posibles;
+    // 2) Carpeta o nombre del archivo dentro del ZIP
+    if (r.ruta) {
+      const f = empresaPorContenido(r.ruta.replace(/[\/_.-]/g, " ") + " " + r.ruta);
+      if (f.e) return [f.e, "carpeta o nombre del archivo"];
     }
     const dom = r.de.split("@")[1] || "";
     let e = lista.find(e => (e.correos || []).some(c => norm(c) === r.de));
@@ -296,13 +362,28 @@ export function montarGmail(ctx) {
     if (e) return [e, "nombre"];
     return [null, ""];
   }
+  // Archivos sin empresa toman la de sus compañeros: primero misma carpeta del ZIP, luego mismo correo (si solo hay una)
+  function heredarEmpresa(items) {
+    const carpeta = x => (x.zip || "") + "|" + (x.ruta || "").split("/").slice(0, -1).join("/");
+    const poner = (x, ref, por) => {
+      const e = empresas().get(ref.empId);
+      x.empId = ref.empId; x.por = por; x.incluir = !x.error;
+      x.categoria = categoria(checklist(e), `${x.asunto} ${x.ruta || x.nombre} ${x.zip || ""} ${pistas(x.texto || "")}`, x.cfdi, e);
+    };
+    for (const x of items.filter(x => !x.empId)) {
+      const mismos = new Set(items.filter(y => y.empId && carpeta(y) === carpeta(x) && (x.ruta || "").includes("/")).map(y => y.empId));
+      if (mismos.size === 1) poner(x, items.find(y => y.empId && carpeta(y) === carpeta(x)), "misma carpeta del ZIP");
+    }
+    const emps = new Set(items.filter(y => y.empId).map(y => y.empId));
+    if (emps.size === 1) { const ref = items.find(y => y.empId); items.filter(x => !x.empId).forEach(x => poner(x, ref, "mismo correo")); }
+  }
   let sec = 0;
   function clasificar(r) {
     const cfdi = extDe(r.nombre) === "xml" ? leerCfdi(r.bytes) : null;
     const [emp, por] = empresaDe(r, cfdi);
-    const texto = `${r.asunto} ${r.nombre} ${r.zip || ""}`;
+    const texto = `${r.asunto} ${r.ruta || r.nombre} ${r.zip || ""} ${pistas(r.texto || "")}`;
     const per = (cfdi?.fecha && /^\d{4}-\d\d/.test(cfdi.fecha) ? cfdi.fecha.slice(0, 7) : null)
-      || periodoDeTexto(`${r.nombre} ${r.zip || ""}`, r.fechaCorreo) || periodoDeTexto(r.asunto, r.fechaCorreo)
+      || periodoDeTexto(`${r.ruta || r.nombre} ${r.zip || ""}`, r.fechaCorreo) || periodoDeTexto((r.texto || "").slice(0, 3000), r.fechaCorreo) || periodoDeTexto(r.asunto, r.fechaCorreo)
       || (() => { const d = new Date(r.fechaCorreo); d.setDate(1); d.setMonth(d.getMonth() - 1); return clave(d); })();
     return { ...r, n: ++sec, cfdi, empId: emp?.id || "", por, manual: false, periodo: per,
       categoria: emp ? categoria(checklist(emp), texto, cfdi, emp) : "", incluir: !r.error && !!emp, estado: "" };
@@ -329,7 +410,7 @@ export function montarGmail(ctx) {
         <label class="chk"><input type="checkbox" data-f="incluir" ${r.incluir ? "checked" : ""} ${r.estado === "ok" ? "disabled" : ""}></label>
         <div class="info">
           <div class="nm">${esc(r.nombre)} <span class="muted small">${tamTxt(r.bytes.length)}</span>
-            ${r.zip ? `<span class="tag gris">📦 de ${esc(r.zip)}</span>` : ""}
+            ${r.zip ? `<span class="tag gris">📦 ${esc(r.zip)}${r.ruta && r.ruta.includes("/") ? " / " + esc(r.ruta.split("/").slice(0, -1).join("/")) : ""}</span>` : ""}
             ${r.cfdi ? `<span class="tag azul">CFDI ${esc(r.cfdi.tipo)} ${r.cfdi.total ? "$" + esc(r.cfdi.total) : ""}</span>` : ""}
             ${r.estado === "ok" ? '<span class="tag ok">✓ Importado</span>' : r.estado === "dup" ? '<span class="tag gris">Ya estaba</span>' : r.estado ? `<span class="tag off">${esc(r.estado)}</span>` : ""}
             ${r.error ? `<span class="tag off">${esc(r.error)}</span>` : ""}</div>
@@ -340,7 +421,7 @@ export function montarGmail(ctx) {
             <select data-f="periodo">${opcionesPeriodoHTML(r.periodo)}${opcionesPeriodoHTML("").includes(`"${r.periodo}"`) ? "" : `<option value="${r.periodo}" selected>${etiquetaPeriodo(r.periodo)}</option>`}</select>
           </div>
           <div class="row between" style="margin-top:4px">
-            <span class="muted small">${r.por ? `Empresa detectada por ${esc(r.por)}` : ""}</span>
+            <span class="muted small">${r.por ? `Empresa detectada por ${esc(r.por)}` : r.posibles ? `<span class="falta-txt">Coincide con varias: ${esc(r.posibles.join(", "))}</span>` : r.texto === "" && /pdf/.test(extDe(r.nombre)) ? "PDF escaneado (imagen): no se pudo leer el texto" : ""}</span>
             ${r.estado === "ok" ? "" : `<button class="btn sm ghost" data-bloq="${esc(r.de)}" title="No volver a mostrar correos de este remitente">🚫 Bloquear remitente</button>`}
           </div>
         </div></div>`;

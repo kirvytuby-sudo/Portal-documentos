@@ -15,7 +15,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Panel Docs">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
-<link rel="stylesheet" href="estilos.css?v=18">
+<link rel="stylesheet" href="estilos.css?v=19">
 </head>
 <body>
 <main class="wrap wide">
@@ -350,12 +350,12 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
 import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged, createUserWithEmailAndPassword, updatePassword, sendPasswordResetEmail } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 import { getFirestore, collection, collectionGroup, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, deleteField, onSnapshot, query, orderBy, limit, serverTimestamp, writeBatch } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 import { getStorage, ref, deleteObject, uploadBytesResumable, getDownloadURL } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-storage.js";
-import { firebaseConfig, ADMIN_EMAILS, DOMINIO_EMPRESAS, NOMBRE_DESPACHO, ALMACENAMIENTO, MAX_MB } from "./config.js?v=18";
-import { iniciarActividad, cerrarActividad } from "./actividad.js?v=18";
-import { etiquetaPeriodo, periodoAnterior, checklistDe, opcionesTipo, estadoChecklist, opcionesPeriodoHTML, esOtros } from "./comun.js?v=18";
-import { iniciarPWA } from "./pwa.js?v=18";
-import { montarGmail } from "./gmail.js?v=18";
-import { leerAvisos, enviarAvisos, detectarChatTelegram, telegramEnviar, telegramBotUsuario, telegramEsperarCodigo } from "./avisos.js?v=18";
+import { firebaseConfig, ADMIN_EMAILS, DOMINIO_EMPRESAS, NOMBRE_DESPACHO, ALMACENAMIENTO, MAX_MB } from "./config.js?v=19";
+import { iniciarActividad, cerrarActividad } from "./actividad.js?v=19";
+import { etiquetaPeriodo, periodoAnterior, checklistDe, opcionesTipo, estadoChecklist, opcionesPeriodoHTML, esOtros } from "./comun.js?v=19";
+import { iniciarPWA } from "./pwa.js?v=19";
+import { montarGmail } from "./gmail.js?v=19";
+import { leerAvisos, enviarAvisos, detectarChatTelegram, telegramEnviar, telegramBotUsuario, telegramEsperarCodigo } from "./avisos.js?v=19";
 iniciarPWA(document.getElementById("bInstalar"));
 
 const app = initializeApp(firebaseConfig);
@@ -1326,6 +1326,7 @@ function renderEmpresas() {
           <button class="btn sm wa" data-act="wa" data-id="${e.id}">WhatsApp</button>
           <button class="btn sm" data-act="checklist" data-id="${e.id}">📋 Checklist${e.checklist?.length ? " (propio)" : ""}</button>
           <button class="btn sm" data-act="correos" data-id="${e.id}" title="Correos o dominios desde los que esta empresa envía documentos">📧 Correos${e.correos?.length ? " (" + e.correos.length + ")" : ""}</button>
+          <button class="btn sm" data-act="refs" data-id="${e.id}" title="Datos para reconocer sus documentos dentro de ZIP, PDF y Excel">🔎 Referencias${(e.regPatronal?.length || 0) + (e.cuentas?.length || 0) + (e.alias?.length || 0) ? " (" + ((e.regPatronal?.length || 0) + (e.cuentas?.length || 0) + (e.alias?.length || 0)) + ")" : ""}</button>
           <button class="btn sm" data-act="editar" data-id="${e.id}">Editar</button>
           <button class="btn sm" data-act="pin" data-id="${e.id}">Nuevo PIN</button>
           <button class="btn sm ${e.activo ? "danger" : ""}" data-act="activo" data-id="${e.id}">${e.activo ? "Desactivar" : "Activar"}</button>
@@ -1346,6 +1347,21 @@ $("listaEmp").onclick = async ev => {
       if (t === null) return;
       const l = [...new Set(t.split(/[,;\s]+/).map(x => x.trim().toLowerCase()).filter(x => /^[^@\s]*@[^@\s]+\.[^@\s]+$/.test(x)))];
       await updateDoc(doc(db, "empresas", e.id), { correos: l }); toast(l.length ? `${l.length} correo(s) guardados` : "Correos borrados"); break;
+    }
+    case "refs": {
+      const lista = t => [...new Set(t.split(/[,;\n]+/).map(x => x.trim()).filter(Boolean))];
+      const rp = prompt(`Registros patronales del IMSS de ${e.nombre} (separados por coma).\nSirven para reconocer SIPARE, SUA e IDSE. Ej. Y1234567101`, (e.regPatronal || []).join(", "));
+      if (rp === null) return;
+      const cu = prompt(`Números de cuenta o CLABE de ${e.nombre} (separados por coma).\nSirven para reconocer sus estados de cuenta.`, (e.cuentas || []).join(", "));
+      if (cu === null) return;
+      const al = prompt(`Otros nombres con los que aparece ${e.nombre} (nombre comercial, siglas, nombre del dueño…), separados por coma:`, (e.alias || []).join(", "));
+      if (al === null) return;
+      await updateDoc(doc(db, "empresas", e.id), {
+        regPatronal: lista(rp).map(x => x.toUpperCase().replace(/[\s-]/g, "")),
+        cuentas: lista(cu).map(x => x.replace(/[^\d]/g, "")).filter(x => x.length >= 6),
+        alias: lista(al)
+      });
+      toast("Referencias guardadas"); break;
     }
     case "copiar": await navigator.clipboard.writeText(textoAcceso(e)); toast("Link y PIN copiados"); break;
     case "wa": window.open(`https://wa.me/${telWa(e.telefono)}?text=${encodeURIComponent(textoAcceso(e))}`, "_blank"); break;
