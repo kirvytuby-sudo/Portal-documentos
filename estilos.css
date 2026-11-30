@@ -163,3 +163,7 @@ img.logo{width:48px;height:48px;border-radius:14px;background:none;display:block
 .sel-chk{width:18px;height:18px;flex:none;accent-color:var(--pri);cursor:pointer}
 .item.sel{outline:2px solid var(--pri);outline-offset:-1px;background:var(--pri-soft)}
 @media (max-width:760px){.sel-bar .acciones{margin-left:0}}
+.gm-barra{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;padding:10px 12px;margin:10px 0;border:1px solid var(--line);border-radius:12px;background:var(--bg);position:sticky;top:8px;z-index:5}
+.gm-barra .acciones{margin-left:auto}
+.gm-barra select{padding:6px 10px;font-size:13px}
+@media (max-width:760px){.gm-barra .acciones{margin-left:0}}

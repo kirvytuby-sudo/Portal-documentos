@@ -15,7 +15,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Panel Docs">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
-<link rel="stylesheet" href="estilos.css?v=15">
+<link rel="stylesheet" href="estilos.css?v=16">
 </head>
 <body>
 <main class="wrap wide">
@@ -179,7 +179,16 @@
       <div class="card hidden" id="gmResBox">
         <div class="row between" style="margin-bottom:10px">
           <div><h3 style="margin:0">Documentos encontrados</h3><p class="muted small" id="gmResInfo" style="margin:4px 0 0"></p></div>
-          <div class="row"><button class="btn sm" id="gmTodos">Marcar / desmarcar</button><button class="btn primary" id="gmImportar" disabled>⬇ Importar</button></div>
+          <div class="row"><button class="btn primary" id="gmImportar" disabled>⬇ Importar</button></div>
+        </div>
+        <div class="gm-barra">
+          <label class="chk"><input type="checkbox" id="gmTodos"> <span id="gmTodosTxt">Seleccionar todo</span></label>
+          <span id="gmSelInfo" class="muted small"></span>
+          <div class="acciones">
+            <select id="gmAsignar" style="width:auto" disabled><option value="">Asignar empresa a seleccionados…</option></select>
+            <button class="btn sm danger" id="gmQuitarSel" disabled>🗑 Quitar seleccionados</button>
+            <button class="btn sm danger" id="gmQuitarTodo">🗑 Quitar todos</button>
+          </div>
         </div>
         <label class="chk small" style="margin-bottom:10px"><input type="checkbox" id="gmRecordar" checked> Recordar los remitentes que asigne a mano (la próxima vez se clasifican solos)</label>
         <div id="gmResultados" class="lista"></div>

@@ -262,8 +262,9 @@ export function montarGmail(ctx) {
     $("gmResBox").classList.toggle("hidden", !resultados.length);
     if (!resultados.length) { box.innerHTML = ""; return; }
     const sinEmp = resultados.filter(r => !r.empId && r.estado !== "ok").length;
-    const pend = resultados.filter(r => r.incluir && r.estado !== "ok").length;
-    $("gmResInfo").innerHTML = `${resultados.length} documentos · <b>${pend}</b> listos para importar` + (sinEmp ? ` · <span class="falta-txt">${sinEmp} sin empresa (elígela a mano)</span>` : "");
+    const pend = resultados.filter(r => r.incluir && r.empId && !r.error && r.estado !== "ok").length;
+    $("gmResInfo").innerHTML = `${resultados.length} documentos · <b>${pend}</b> listos para importar` + (sinEmp ? ` · <span class="falta-txt">${sinEmp} sin empresa (elígela a mano o quítalos)</span>` : "");
+    pintarBarraSel();
     $("gmImportar").disabled = trabajando || !pend;
     $("gmImportar").textContent = pend ? `⬇ Importar ${pend} a la bandeja` : "⬇ Importar";
     const emps = [...empresas().values()].filter(e => e.activo).sort((a, b) => a.nombre.localeCompare(b.nombre, "es"));
@@ -272,7 +273,7 @@ export function montarGmail(ctx) {
       const e = empresas().get(r.empId), lista = e ? opcionesTipo(checklist(e)) : [];
       if (r.categoria && e && !lista.includes(r.categoria)) lista.push(r.categoria);
       return `<div class="item gm-item ${r.empId ? "" : "nuevo"} ${r.estado === "ok" ? "gm-ok" : ""}" data-n="${r.n}">
-        <label class="chk"><input type="checkbox" data-f="incluir" ${r.incluir ? "checked" : ""} ${r.estado === "ok" || r.error ? "disabled" : ""}></label>
+        <label class="chk"><input type="checkbox" data-f="incluir" ${r.incluir ? "checked" : ""} ${r.estado === "ok" ? "disabled" : ""}></label>
         <div class="info">
           <div class="nm">${esc(r.nombre)} <span class="muted small">${tamTxt(r.bytes.length)}</span>
             ${r.zip ? `<span class="tag gris">📦 de ${esc(r.zip)}</span>` : ""}
@@ -305,14 +306,56 @@ export function montarGmail(ctx) {
     } else it[el.dataset.f] = el.value;
     pintarResultados();
   };
-  $("gmTodos").onclick = () => { const v = !resultados.every(r => r.incluir || !r.empId || r.estado === "ok"); resultados.forEach(r => { if (r.empId && !r.error && r.estado !== "ok") r.incluir = v; }); pintarResultados(); };
+  // ---------- Selección: todo, asignar empresa, quitar ----------
+  const activos = () => resultados.filter(r => r.estado !== "ok");
+  function pintarBarraSel() {
+    const act = activos(), sel = act.filter(r => r.incluir).length;
+    $("gmTodos").checked = act.length > 0 && sel === act.length;
+    $("gmTodos").indeterminate = sel > 0 && sel < act.length;
+    $("gmTodosTxt").textContent = `Seleccionar todo (${act.length})`;
+    $("gmSelInfo").textContent = sel ? `${sel} seleccionado${sel > 1 ? "s" : ""}` : "";
+    $("gmQuitarSel").disabled = trabajando || !sel;
+    $("gmQuitarTodo").disabled = trabajando || !resultados.length;
+    $("gmQuitarTodo").textContent = `🗑 Quitar todos (${resultados.length})`;
+    $("gmAsignar").disabled = trabajando || !sel;
+    const emps = [...empresas().values()].filter(e => e.activo).sort((a, b) => a.nombre.localeCompare(b.nombre, "es"));
+    $("gmAsignar").innerHTML = '<option value="">Asignar empresa a seleccionados…</option>' + emps.map(e => `<option value="${e.id}">${esc(e.nombre)}</option>`).join("");
+  }
+  $("gmTodos").onchange = e => { activos().forEach(r => { r.incluir = e.target.checked; }); pintarResultados(); };
+  $("gmAsignar").onchange = e => {
+    const id = e.target.value, emp = empresas().get(id); if (!emp) return;
+    const sel = activos().filter(r => r.incluir);
+    sel.forEach(r => {
+      r.empId = id; r.manual = true; r.por = "elección manual";
+      r.categoria = categoria(checklist(emp), `${r.asunto} ${r.nombre} ${r.zip || ""}`, r.cfdi, emp);
+    });
+    toast(`${sel.length} asignado${sel.length > 1 ? "s" : ""} a ${emp.nombre}`);
+    pintarResultados();
+  };
+  // Quitar de la lista; los correos que se quedan sin pendientes se marcan como vistos para que no vuelvan
+  async function quitar(lista, texto) {
+    if (!lista.length) return;
+    if (!confirm(`¿Quitar ${texto} (${lista.length}) de la lista?\n\nNo se borra nada de tu Gmail. Esos correos ya no volverán a aparecer al revisar.`)) return;
+    const fuera = new Set(lista);
+    resultados = resultados.filter(r => !fuera.has(r));
+    const msgs = new Set(lista.map(r => r.cuenta + "|" + r.msgId));
+    for (const k of msgs) {
+      const [cuenta, msgId] = k.split("|");
+      if (resultados.some(r => r.cuenta === cuenta && r.msgId === msgId && r.estado !== "ok" && r.estado !== "dup")) continue;
+      await setDoc(doc(db, "gmail", "config", "vistos", vistoId(cuenta, msgId)), { cuenta, msgId, fecha: serverTimestamp(), descartado: true }).catch(console.error);
+    }
+    pintarResultados();
+    toast(`${lista.length} quitado${lista.length > 1 ? "s" : ""} de la lista`);
+  }
+  $("gmQuitarSel").onclick = () => quitar(activos().filter(r => r.incluir), "los seleccionados");
+  $("gmQuitarTodo").onclick = () => quitar([...resultados], "todos los documentos");
 
   async function huella(r) {
     const h = await crypto.subtle.digest("SHA-1", new TextEncoder().encode(`${r.cuenta}|${r.msgId}|${r.zip || ""}|${r.nombre}`));
     return "gm_" + [...new Uint8Array(h)].slice(0, 12).map(x => x.toString(16).padStart(2, "0")).join("");
   }
   $("gmImportar").onclick = async () => {
-    const lista = resultados.filter(r => r.incluir && r.empId && r.estado !== "ok"); if (!lista.length) return;
+    const lista = resultados.filter(r => r.incluir && r.empId && !r.error && r.estado !== "ok"); if (!lista.length) return;
     trabajando = true; pintarResultados(); pintarCuentas();
     let ok = 0, dup = 0, mal = 0; const recordar = new Map();
     for (const r of lista) {
