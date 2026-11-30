@@ -5,7 +5,7 @@
 //  Todo corre en el navegador: los permisos de Gmail son de solo lectura
 //  y el acceso dura 1 hora (luego se vuelve a "Activar" la cuenta).
 // =====================================================================
-import { doc, getDoc, setDoc, updateDoc, arrayUnion, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+import { doc, getDoc, setDoc, updateDoc, arrayUnion, serverTimestamp, collection, getDocs, writeBatch } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 import { etiquetaPeriodo, periodoAnterior, opcionesTipo, estadoChecklist, opcionesPeriodoHTML, esOtros } from "./comun.js";
 
 const SCOPE = "https://www.googleapis.com/auth/gmail.readonly";
@@ -39,7 +39,45 @@ export function montarGmail(ctx) {
   const JSZip = () => zipP ??= import("https://cdn.jsdelivr.net/npm/jszip@3.10.1/+esm").then(m => m.default);
 
   // ---------- Configuración ----------
+  // ---------- Entrada de la revisión automática (lo que no se pudo reconocer) ----------
+  let entrada = [];
+  async function cargarEntradaInfo() {
+    try { entrada = (await getDocs(collection(db, "gmail", "config", "entrada"))).docs.map(d => ({ id: d.id, ...d.data() })); }
+    catch { entrada = []; }
+    const pend = entrada.filter(e => !resultados.some(r => r.entradaId === e.id));
+    $("gmEntrada").classList.toggle("hidden", !pend.length);
+    $("gmEntradaTxt").innerHTML = `📥 La revisión automática dejó <b>${pend.length}</b> documento${pend.length === 1 ? "" : "s"} sin empresa reconocida.`;
+  }
+  $("gmEntradaVer").onclick = async () => {
+    const pend = entrada.filter(e => !resultados.some(r => r.entradaId === e.id));
+    $("gmEntradaVer").disabled = true;
+    let i = 0;
+    for (const e of pend) {
+      $("gmEntradaTxt").textContent = `Cargando ${++i} de ${pend.length}…`;
+      try {
+        const ps = (await getDocs(collection(db, "gmail", "config", "entrada", e.id, "partes"))).docs.sort((a, b) => a.id - b.id);
+        const trozos = ps.map(d => b64u(d.data().d.replace(/\+/g, "-").replace(/\//g, "_")));
+        const bytes = new Uint8Array(trozos.reduce((n, t) => n + t.length, 0)); let o = 0; trozos.forEach(t => { bytes.set(t, o); o += t.length; });
+        const r = await analizar({ cuenta: e.cuenta, msgId: e.msgId, de: e.de, deNombre: e.deNombre, asunto: e.asunto,
+          fechaCorreo: e.fecha?.toDate?.() || new Date(), nombre: e.nombre, ruta: e.ruta || undefined, zip: e.zip || undefined, bytes });
+        r.entradaId = e.id; if (!r.posibles && e.posibles?.length) r.posibles = e.posibles;
+        resultados.push(r);
+      } catch (err) { console.error(err); }
+    }
+    $("gmEntradaVer").disabled = false;
+    pintarResultados(); cargarEntradaInfo();
+    $("gmResBox").scrollIntoView({ behavior: "smooth" });
+  };
+  async function borrarEntrada(id) {
+    try {
+      const ps = await getDocs(collection(db, "gmail", "config", "entrada", id, "partes"));
+      const wb = writeBatch(db); ps.docs.forEach(d => wb.delete(d.ref)); wb.delete(doc(db, "gmail", "config", "entrada", id));
+      await wb.commit(); entrada = entrada.filter(e => e.id !== id);
+    } catch (e) { console.error(e); }
+  }
+
   async function cargarCfg() {
+    cargarEntradaInfo();
     try { const s = await getDoc(cfgRef); cfg = { clientId: "", cuentas: [], ultima: {}, ...(s.data() || {}) }; }
     catch (e) { console.error(e); $("gmMsg").textContent = "Sin permiso para leer la configuración: publica las reglas nuevas (firestore.rules)."; }
     $("gmClient").value = cfg.clientId || "";
@@ -485,6 +523,7 @@ export function montarGmail(ctx) {
     if (!confirm(`¿Quitar ${texto} (${lista.length}) de la lista?\n\nNo se borra nada de tu Gmail. Esos correos ya no volverán a aparecer al revisar.`)) return;
     const fuera = new Set(lista);
     resultados = resultados.filter(r => !fuera.has(r));
+    for (const r of lista) if (r.entradaId) await borrarEntrada(r.entradaId);
     const msgs = new Set(lista.map(r => r.cuenta + "|" + r.msgId));
     for (const k of msgs) {
       const [cuenta, msgId] = k.split("|");
@@ -509,11 +548,12 @@ export function montarGmail(ctx) {
       $("gmMsg").textContent = `Importando ${ok + dup + mal + 1} de ${lista.length}…`;
       try {
         const id = await huella(r);
-        if ((await getDoc(doc(db, "empresas", r.empId, "archivos", id))).exists()) { r.estado = "dup"; dup++; continue; }
+        if ((await getDoc(doc(db, "empresas", r.empId, "archivos", id))).exists()) { r.estado = "dup"; dup++; if (r.entradaId) await borrarEntrada(r.entradaId); continue; }
         const file = new File([r.bytes], r.nombre, { type: TIPOS[extDe(r.nombre)] || "application/octet-stream" });
         const nota = `📧 ${r.deNombre || r.de} · ${r.asunto || "(sin asunto)"}${r.zip ? " · de " + r.zip : ""}`.slice(0, 300);
         await subir(r.empId, { file, pct: 0 }, nota, r.periodo, r.categoria, { id, revisado: false, origen: "gmail" });
         r.estado = "ok"; ok++;
+        if (r.entradaId) await borrarEntrada(r.entradaId);
         if (r.manual && $("gmRecordar").checked) (recordar.get(r.empId) ?? recordar.set(r.empId, new Set()).get(r.empId)).add(r.de);
       } catch (e) { console.error(e); r.estado = e.message === "Archivo muy grande" ? "Muy grande" : "Error"; mal++; }
     }

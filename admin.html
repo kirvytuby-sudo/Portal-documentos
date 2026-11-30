@@ -15,7 +15,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Panel Docs">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
-<link rel="stylesheet" href="estilos.css?v=20">
+<link rel="stylesheet" href="estilos.css?v=21">
 </head>
 <body>
 <main class="wrap wide">
@@ -185,6 +185,23 @@
           <button class="btn primary" id="gmRevisar" disabled>🔎 Revisar</button>
         </div>
         <p id="gmMsg" class="msg"></p>
+      </div>
+      <details class="card hidden" id="gmAutoBox">
+        <summary class="sum"><b>🤖 Revisión automática</b><span class="muted small"> — corre sola cada 2 horas en los servidores de Google, aunque tu compu esté apagada</span></summary>
+        <div id="gmAutoEstado" class="lista" style="margin-top:10px"></div>
+        <ol class="small tg-pasos">
+          <li>En la pestaña <b>Usuarios</b> crea un usuario para el robot, por ejemplo <b>robot</b>.</li>
+          <li>Elígelo aquí <select id="gmAutoUsr" style="width:auto;padding:4px 8px"></select> y pulsa <button class="btn sm primary" id="gmAutoCopiar">📋 Copiar código</button></li>
+          <li>Abre <a href="https://script.google.com/home/projects/create" target="_blank" rel="noopener"><b>script.google.com</b></a> <b>con la cuenta de Gmail que quieres revisar</b>. Borra lo que trae, pega el código y pulsa 💾 Guardar.</li>
+          <li>Menú izquierdo: <b>Servicios ＋</b> → <b>Drive API</b> → <b>Agregar</b> (sirve para leer PDF y Excel).</li>
+          <li>Arriba elige la función <b>instalar</b> → <b>▶ Ejecutar</b> → autoriza (<i>Configuración avanzada → Ir a … → Permitir</i>).</li>
+          <li>Repite los pasos 3 a 5 con cada cuenta de Gmail.</li>
+        </ol>
+        <p class="muted small">Lo que reconoce se importa solo a la empresa correcta. Lo que no, te aparece aquí abajo para que elijas la empresa. Si tienes Telegram vinculado, te llega un resumen.</p>
+        <p id="gmAutoMsg" class="msg"></p>
+      </details>
+      <div id="gmEntrada" class="card aviso-entrada hidden">
+        <span id="gmEntradaTxt"></span> <button class="btn sm primary" id="gmEntradaVer">Revisarlos</button>
       </div>
       <div class="card hidden" id="gmResBox">
         <div class="row between" style="margin-bottom:10px">
@@ -391,12 +408,12 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
 import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged, createUserWithEmailAndPassword, updatePassword, sendPasswordResetEmail } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 import { getFirestore, collection, collectionGroup, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, deleteField, onSnapshot, query, orderBy, limit, serverTimestamp, writeBatch } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 import { getStorage, ref, deleteObject, uploadBytesResumable, getDownloadURL } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-storage.js";
-import { firebaseConfig, ADMIN_EMAILS, DOMINIO_EMPRESAS, NOMBRE_DESPACHO, ALMACENAMIENTO, MAX_MB } from "./config.js?v=20";
-import { iniciarActividad, cerrarActividad } from "./actividad.js?v=20";
-import { etiquetaPeriodo, periodoAnterior, checklistDe, opcionesTipo, estadoChecklist, opcionesPeriodoHTML, esOtros } from "./comun.js?v=20";
-import { iniciarPWA } from "./pwa.js?v=20";
-import { montarGmail } from "./gmail.js?v=20";
-import { leerAvisos, enviarAvisos, detectarChatTelegram, telegramEnviar, telegramBotUsuario, telegramEsperarCodigo } from "./avisos.js?v=20";
+import { firebaseConfig, ADMIN_EMAILS, DOMINIO_EMPRESAS, NOMBRE_DESPACHO, ALMACENAMIENTO, MAX_MB } from "./config.js?v=21";
+import { iniciarActividad, cerrarActividad } from "./actividad.js?v=21";
+import { etiquetaPeriodo, periodoAnterior, checklistDe, opcionesTipo, estadoChecklist, opcionesPeriodoHTML, esOtros } from "./comun.js?v=21";
+import { iniciarPWA } from "./pwa.js?v=21";
+import { montarGmail } from "./gmail.js?v=21";
+import { leerAvisos, enviarAvisos, detectarChatTelegram, telegramEnviar, telegramBotUsuario, telegramEsperarCodigo } from "./avisos.js?v=21";
 iniciarPWA(document.getElementById("bInstalar"));
 
 const app = initializeApp(firebaseConfig);
@@ -465,6 +482,8 @@ function iniciar(u) {
   $("yo").textContent = nombreUsuario(u.email);
   $("tabUsuarios").classList.toggle("hidden", !esDueno);
   $("tabActividad").classList.toggle("hidden", !esDueno);
+  $("gmAutoBox").classList.toggle("hidden", !esDueno);
+  if (esDueno) unsubs.push(onSnapshot(doc(db, "gmail", "config"), s => pintarAuto(s.data()?.auto || {}), () => {}));
   if (esDueno) cargarCfgAvisos();
   iniciarActividad(db, u, "panel");
   if (esDueno) {
@@ -472,10 +491,10 @@ function iniciar(u) {
     unsubs.push(onSnapshot(query(collection(db, "accesos"), orderBy("fecha", "desc"), limit(200)), s => { accesos = s.docs.map(d => d.data()); renderActividad(); }, errorGeneral));
   }
   if (esDueno) unsubs.push(onSnapshot(query(collection(db, "admins"), orderBy("nombre")), s => {
-    usuarios = s.docs.map(d => ({ id: d.id, ...d.data() })); renderUsuarios(); renderActividad();
+    usuarios = s.docs.map(d => ({ id: d.id, ...d.data() })); renderUsuarios(); renderActividad(); pintarRobotSel();
   }, errorGeneral));
   if (esDueno) unsubs.push(onSnapshot(collection(db, "privadoUsu"), s => {
-    passUsu = new Map(s.docs.map(d => [d.id, d.data().pass])); renderUsuarios();
+    passUsu = new Map(s.docs.map(d => [d.id, d.data().pass])); renderUsuarios(); pintarRobotSel();
   }, errorGeneral));
   unsubs.push(onSnapshot(query(collection(db, "empresas"), orderBy("nombre")), s => {
     empresas = new Map(s.docs.map(d => [d.id, { id: d.id, ...d.data() }]));
@@ -617,6 +636,38 @@ async function pintarMiTg() {
 }
 $("bMiTg").onclick = () => { $("modalTg").classList.remove("hidden"); $("tgCuerpo").innerHTML = '<p class="muted">Cargando…</p>'; pintarMiTg(); };
 $("tgCerrar").onclick = () => { tgEspera = false; $("modalTg").classList.add("hidden"); };
+
+// ---------- Revisión automática de Gmail (script de Google) ----------
+function pintarAuto(auto) {
+  const l = Object.values(auto).filter(a => a?.cuenta).sort((a, b) => a.cuenta.localeCompare(b.cuenta));
+  $("gmAutoEstado").innerHTML = l.length ? l.map(a => {
+    const d = a.ultima?.toDate?.(), viejo = !d || Date.now() - d.getTime() > 5 * 3600e3;
+    return `<div class="item"><span class="punto ${viejo ? "off" : ""}"></span>
+      <div class="info"><div class="nm">${esc(a.cuenta)}</div>
+        <div class="muted small">Última revisión: ${d ? fmt(d) : "—"} · ${a.importados || 0} importados · ${a.pendientes || 0} por revisar${a.errores ? ` · <span class="falta-txt">${esc(a.errores)}</span>` : ""}</div></div>
+      <span class="tag ${viejo ? "warn" : "ok"}">${viejo ? "Sin actividad reciente" : "Funcionando"}</span></div>`;
+  }).join("") : '<p class="muted small">Aún no hay cuentas con revisión automática.</p>';
+  if (!l.length) $("gmAutoBox").open = true;
+}
+function pintarRobotSel() {
+  const sel = $("gmAutoUsr"), v = sel.value;
+  sel.innerHTML = usuarios.length ? usuarios.map(u => `<option value="${esc(u.id)}">${esc(u.nombre)} (${esc(nombreUsuario(u.id))})</option>`).join("")
+    : '<option value="">— crea un usuario primero —</option>';
+  const robot = usuarios.find(u => /robot|auto|bot/i.test(u.id + " " + u.nombre));
+  sel.value = usuarios.some(u => u.id === v) ? v : (robot?.id || usuarios[0]?.id || "");
+}
+$("gmAutoCopiar").onclick = async () => {
+  const u = $("gmAutoUsr").value, pass = passUsu.get(u);
+  if (!u) return msg("gmAutoMsg", "Primero crea un usuario en la pestaña Usuarios (por ejemplo, robot).", "err");
+  if (!pass) return msg("gmAutoMsg", "No tengo la contraseña de ese usuario. En Usuarios pulsa “Nueva contraseña” y vuelve a intentar.", "err");
+  try {
+    const t = await (await fetch("gmail-auto.gs?v=" + Date.now(), { cache: "no-store" })).text();
+    const codigo = t.replace("__APIKEY__", () => firebaseConfig.apiKey).replace("__PROYECTO__", () => firebaseConfig.projectId)
+      .replace("__USUARIO__", () => u).replace("__PASS__", () => pass.replace(/["\\]/g, "\\$&")).replace("__PANEL__", () => linkPanel());
+    await navigator.clipboard.writeText(codigo);
+    msg("gmAutoMsg", "✓ Código copiado. Ahora sigue el paso 3 en script.google.com con la cuenta de Gmail.", "ok");
+  } catch (e) { console.error(e); msg("gmAutoMsg", "No se pudo copiar: " + e.message, "err"); }
+};
 
 // ---------- Usuarios (solo el dueño) ----------
 let usuarios = [], passUsu = new Map(), passVisible = new Set();
