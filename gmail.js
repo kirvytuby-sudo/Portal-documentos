@@ -43,6 +43,8 @@ export function montarGmail(ctx) {
     try { const s = await getDoc(cfgRef); cfg = { clientId: "", cuentas: [], ultima: {}, ...(s.data() || {}) }; }
     catch (e) { console.error(e); $("gmMsg").textContent = "Sin permiso para leer la configuración: publica las reglas nuevas (firestore.rules)."; }
     $("gmClient").value = cfg.clientId || "";
+    if (document.activeElement !== $("gmBloqTxt")) $("gmBloqTxt").value = (cfg.bloqueados || []).join("\n");
+    $("gmBloqCuenta").textContent = (cfg.bloqueados || []).length ? `(${cfg.bloqueados.length})` : "";
     $("gmCfgBox").open = !cfg.clientId;
     if (!$("gmDesde").value) $("gmDesde").value = fechaInicial();
     pintarCuentas();
@@ -141,11 +143,38 @@ export function montarGmail(ctx) {
     return out;
   }
 
+  // ---------- Filtros: publicidad / apps / bloqueados / solo empresas ----------
+  const APPS = ["facebookmail.com", "facebook.com", "instagram.com", "linkedin.com", "twitter.com", "x.com", "tiktok.com", "pinterest.com",
+    "uber.com", "didiglobal.com", "didi.com", "rappi.com", "cabify.com", "mercadolibre.com", "mercadolibre.com.mx", "mercadopago.com",
+    "amazon.com", "amazon.com.mx", "aliexpress.com", "shein.com", "temu.com", "ebay.com", "walmart.com.mx", "liverpool.com.mx", "coppel.com",
+    "google.com", "youtube.com", "apple.com", "icloud.com", "microsoft.com", "netflix.com", "spotify.com", "paypal.com", "airbnb.com",
+    "booking.com", "despegar.com", "canva.com", "zoom.us", "slack.com", "notion.so", "github.com", "mailchimp.com", "hubspot.com"];
+  const PUBLI = /(^|[._+-])(no-?reply|noreply|donotreply|do-?not-?reply|no-?responder|noresponder|notificaciones|notificacion|notifications?|notify|alertas?|alerts?|newsletters?|boletin(es)?|marketing|promo(ciones|cion|s)?|ofertas|news|mailer-daemon|postmaster|bounces?)([._+-]|$)/;
+  const deEmpresa = de => { const dom = "@" + (de.split("@")[1] || ""); return [...empresas().values()].some(e => (e.correos || []).some(c => norm(c) === de || norm(c) === dom)); };
+  function bloqueado(de, nombre) {
+    const t = norm(`${de} ${nombre}`), dom = "@" + (de.split("@")[1] || "");
+    return (cfg.bloqueados || []).some(b => { b = norm(b).trim(); return b && (b === de || (b.startsWith("@") && dom.endsWith(b)) || (!b.includes("@") && t.includes(b))); });
+  }
+  function esPubli(de, m) {
+    const [local, dom = ""] = de.split("@");
+    if (APPS.some(d => dom === d || dom.endsWith("." + d))) return true;
+    if (PUBLI.test(local)) return true;
+    if (cab(m, "list-unsubscribe") || /bulk|list/i.test(cab(m, "precedence"))) return true;
+    return (m.labelIds || []).some(l => /CATEGORY_(PROMOTIONS|SOCIAL|FORUMS)/.test(l));
+  }
+  $("gmBloqGuardar").onclick = async () => {
+    const l = [...new Set($("gmBloqTxt").value.split("\n").map(x => x.trim().toLowerCase()).filter(Boolean))];
+    cfg.bloqueados = l; await guardarCfg({ bloqueados: l });
+    $("gmBloqCuenta").textContent = l.length ? `(${l.length})` : ""; toast("Bloqueados guardados");
+  };
+
   $("gmRevisar").onclick = async () => {
     const cuentas = cfg.cuentas.filter(activa); if (!cuentas.length || trabajando) return;
     const desde = $("gmDesde").value; if (!desde) return toast("Elige desde qué fecha revisar");
     trabajando = true; pintarCuentas(); resultados = []; pintarResultados();
-    const q = `has:attachment after:${desde.replace(/-/g, "/")} -in:sent -in:chats ${$("gmFiltro").value.trim()}`;
+    const sinPubli = $("gmSinPubli").checked, soloEmp = $("gmSoloEmpresas").checked;
+    const q = `has:attachment after:${desde.replace(/-/g, "/")} -in:sent -in:chats${sinPubli ? " -category:promotions -category:social -category:forums" : ""} ${$("gmFiltro").value.trim()}`;
+    const ocultos = { publi: 0, otros: 0, bloq: 0 };
     const errores = [];
     for (const cuenta of cuentas) {
       try {
@@ -162,13 +191,36 @@ export function montarGmail(ctx) {
           const m = await api(cuenta, `messages/${id}?format=full`);
           const deTxt = cab(m, "from"), de = (deTxt.match(/<([^>]+)>/)?.[1] || deTxt).trim().toLowerCase();
           const base = { cuenta, msgId: id, de, deNombre: deTxt.replace(/<[^>]+>/, "").replace(/"/g, "").trim(), asunto: cab(m, "subject"), fechaCorreo: new Date(+m.internalDate) };
-          for (const p of adjuntos(m.payload)) {
+          const adj = adjuntos(m.payload);
+          const esZip = p => extDe(p.filename) === "zip" || /zip/.test(p.mimeType), esXml = p => extDe(p.filename) === "xml";
+          const conocido = deEmpresa(de);
+          if (!conocido && bloqueado(de, base.deNombre)) { ocultos.bloq++; continue; }
+          // Publicidad / apps: no se aplica si el correo trae XML o ZIP (puede ser un CFDI de una empresa)
+          if (sinPubli && !conocido && !adj.some(p => esXml(p) || esZip(p)) && esPubli(de, m)) { ocultos.publi++; continue; }
+          // ¿Se relaciona con una empresa solo por remitente, asunto o nombres de archivo?
+          const relacionado = !soloEmp || !!empresaDe({ ...base, nombre: adj.map(p => p.filename).join(" "), zip: "" }, null)[0];
+          const bajar = async p => {
             const bytes = p.body.data ? b64u(p.body.data) : b64u((await api(cuenta, `messages/${id}/attachments/${p.body.attachmentId}`)).data);
-            if (extDe(p.filename) === "zip" || /zip/.test(p.mimeType)) {
-              try { (await expandirZip(bytes, p.filename)).forEach(x => resultados.push(clasificar({ ...base, ...x }))); }
-              catch (e) { resultados.push(clasificar({ ...base, nombre: p.filename, bytes, error: "ZIP dañado o con contraseña" })); }
-            } else if (TIPOS[extDe(p.filename)]) resultados.push(clasificar({ ...base, nombre: p.filename, bytes }));
+            if (esZip(p)) {
+              try { return (await expandirZip(bytes, p.filename)).map(x => clasificar({ ...base, ...x })); }
+              catch (e) { return [clasificar({ ...base, nombre: p.filename, bytes, error: "ZIP dañado o con contraseña" })]; }
+            }
+            return TIPOS[extDe(p.filename)] ? [clasificar({ ...base, nombre: p.filename, bytes })] : [];
+          };
+          let items = [];
+          // Si no se reconoce, primero solo se abren XML y ZIP para buscar el RFC de alguna empresa
+          for (const p of adj) if (relacionado || esXml(p) || esZip(p)) items.push(...await bajar(p));
+          if (soloEmp) {
+            const ref = items.find(x => x.empId);
+            if (!ref) { ocultos.otros++; continue; }
+            if (!relacionado) for (const p of adj) if (!esXml(p) && !esZip(p)) items.push(...await bajar(p));
+            const e = empresas().get(ref.empId);
+            items.forEach(x => { if (!x.empId) {
+              x.empId = ref.empId; x.por = "mismo correo"; x.incluir = !x.error;
+              x.categoria = categoria(checklist(e), `${x.asunto} ${x.nombre} ${x.zip || ""}`, x.cfdi, e);
+            } });
           }
+          resultados.push(...items);
           if (i % 5 === 0) pintarResultados();
         }
         await guardarCfg({ ultima: { [cuenta.replace(/\./g, "_")]: serverTimestamp() } });
@@ -178,6 +230,7 @@ export function montarGmail(ctx) {
     await cargarCfg();
     pintarResultados();
     $("gmMsg").textContent = (resultados.length ? `✓ ${resultados.length} documento${resultados.length > 1 ? "s" : ""} encontrados. Revisa la clasificación e importa.` : "No hay documentos nuevos en ese periodo.")
+      + (ocultos.publi + ocultos.otros + ocultos.bloq ? ` · Se ocultaron ${[ocultos.otros && ocultos.otros + " correos que no son de empresas dadas de alta", ocultos.publi && ocultos.publi + " de publicidad o apps", ocultos.bloq && ocultos.bloq + " de remitentes bloqueados"].filter(Boolean).join(", ")}.` : "")
       + (errores.length ? " ⚠ " + errores.join(" · ") : "");
   };
   const vistoId = (cuenta, id) => (cuenta + "_" + id).replace(/[^\w@.-]/g, "_");
@@ -286,7 +339,10 @@ export function montarGmail(ctx) {
             <select data-f="categoria" ${e ? "" : "disabled"}>${lista.map(t => `<option ${t === r.categoria ? "selected" : ""}>${esc(t)}</option>`).join("")}</select>
             <select data-f="periodo">${opcionesPeriodoHTML(r.periodo)}${opcionesPeriodoHTML("").includes(`"${r.periodo}"`) ? "" : `<option value="${r.periodo}" selected>${etiquetaPeriodo(r.periodo)}</option>`}</select>
           </div>
-          ${r.por ? `<div class="muted small">Empresa detectada por ${esc(r.por)}</div>` : ""}
+          <div class="row between" style="margin-top:4px">
+            <span class="muted small">${r.por ? `Empresa detectada por ${esc(r.por)}` : ""}</span>
+            ${r.estado === "ok" ? "" : `<button class="btn sm ghost" data-bloq="${esc(r.de)}" title="No volver a mostrar correos de este remitente">🚫 Bloquear remitente</button>`}
+          </div>
         </div></div>`;
     }).join("");
   }
@@ -321,6 +377,16 @@ export function montarGmail(ctx) {
     const emps = [...empresas().values()].filter(e => e.activo).sort((a, b) => a.nombre.localeCompare(b.nombre, "es"));
     $("gmAsignar").innerHTML = '<option value="">Asignar empresa a seleccionados…</option>' + emps.map(e => `<option value="${e.id}">${esc(e.nombre)}</option>`).join("");
   }
+  $("gmResultados").addEventListener("click", async ev => {
+    const de = ev.target.closest("[data-bloq]")?.dataset.bloq; if (!de) return;
+    if (!confirm(`¿Bloquear ${de}? Sus correos ya no aparecerán al revisar.`)) return;
+    cfg.bloqueados = [...new Set([...(cfg.bloqueados || []), de])];
+    await guardarCfg({ bloqueados: cfg.bloqueados });
+    $("gmBloqTxt").value = cfg.bloqueados.join("\n"); $("gmBloqCuenta").textContent = `(${cfg.bloqueados.length})`;
+    const n = resultados.filter(r => r.de === de && r.estado !== "ok").length;
+    resultados = resultados.filter(r => r.de !== de || r.estado === "ok");
+    pintarResultados(); toast(`Bloqueado. Se quitaron ${n} documento${n === 1 ? "" : "s"}.`);
+  });
   $("gmTodos").onchange = e => { activos().forEach(r => { r.incluir = e.target.checked; }); pintarResultados(); };
   $("gmAsignar").onchange = e => {
     const id = e.target.value, emp = empresas().get(id); if (!emp) return;

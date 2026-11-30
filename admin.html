@@ -15,7 +15,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Panel Docs">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
-<link rel="stylesheet" href="estilos.css?v=17">
+<link rel="stylesheet" href="estilos.css?v=18">
 </head>
 <body>
 <main class="wrap wide">
@@ -170,6 +170,16 @@
           <label><span class="lbl">Desde</span><input type="date" id="gmDesde"></label>
           <label style="flex:2"><span class="lbl">Filtro opcional (como en el buscador de Gmail)</span><input id="gmFiltro" placeholder="ej. -from:noreply@ o subject:estado"></label>
         </div>
+        <div class="gm-filtros">
+          <label class="chk small"><input type="checkbox" id="gmSoloEmpresas" checked> <span><b>Solo de empresas dadas de alta</b> — por remitente guardado, RFC (también dentro del XML) o nombre</span></label>
+          <label class="chk small"><input type="checkbox" id="gmSinPubli" checked> <span><b>Ignorar publicidad y avisos de apps</b> — promociones, redes sociales, no-reply, boletines, Uber, DiDi, Amazon…</span></label>
+        </div>
+        <details class="gm-bloq">
+          <summary class="small"><b>🚫 Remitentes bloqueados</b> <span class="muted" id="gmBloqCuenta"></span></summary>
+          <p class="muted small" style="margin:8px 0 4px">Uno por renglón: un correo completo, un dominio (<span class="mono">@empresa.com</span>) o una palabra que aparezca en el remitente.</p>
+          <textarea id="gmBloqTxt" rows="4" class="mono"></textarea>
+          <button class="btn sm" id="gmBloqGuardar" style="margin-top:6px">Guardar bloqueados</button>
+        </details>
         <div class="row" style="margin-top:10px">
           <label class="chk small"><input type="checkbox" id="gmOmitirVistos" checked> Saltar correos ya importados</label>
           <button class="btn primary" id="gmRevisar" disabled>🔎 Revisar</button>
@@ -340,12 +350,12 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
 import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged, createUserWithEmailAndPassword, updatePassword, sendPasswordResetEmail } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 import { getFirestore, collection, collectionGroup, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, deleteField, onSnapshot, query, orderBy, limit, serverTimestamp, writeBatch } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 import { getStorage, ref, deleteObject, uploadBytesResumable, getDownloadURL } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-storage.js";
-import { firebaseConfig, ADMIN_EMAILS, DOMINIO_EMPRESAS, NOMBRE_DESPACHO, ALMACENAMIENTO, MAX_MB } from "./config.js?v=17";
-import { iniciarActividad, cerrarActividad } from "./actividad.js?v=17";
-import { etiquetaPeriodo, periodoAnterior, checklistDe, opcionesTipo, estadoChecklist, opcionesPeriodoHTML, esOtros } from "./comun.js?v=17";
-import { iniciarPWA } from "./pwa.js?v=17";
-import { montarGmail } from "./gmail.js?v=17";
-import { leerAvisos, enviarAvisos, detectarChatTelegram, telegramEnviar, telegramBotUsuario, telegramEsperarCodigo } from "./avisos.js?v=17";
+import { firebaseConfig, ADMIN_EMAILS, DOMINIO_EMPRESAS, NOMBRE_DESPACHO, ALMACENAMIENTO, MAX_MB } from "./config.js?v=18";
+import { iniciarActividad, cerrarActividad } from "./actividad.js?v=18";
+import { etiquetaPeriodo, periodoAnterior, checklistDe, opcionesTipo, estadoChecklist, opcionesPeriodoHTML, esOtros } from "./comun.js?v=18";
+import { iniciarPWA } from "./pwa.js?v=18";
+import { montarGmail } from "./gmail.js?v=18";
+import { leerAvisos, enviarAvisos, detectarChatTelegram, telegramEnviar, telegramBotUsuario, telegramEsperarCodigo } from "./avisos.js?v=18";
 iniciarPWA(document.getElementById("bInstalar"));
 
 const app = initializeApp(firebaseConfig);

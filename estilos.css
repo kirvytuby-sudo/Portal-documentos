@@ -167,3 +167,6 @@ img.logo{width:48px;height:48px;border-radius:14px;background:none;display:block
 .gm-barra .acciones{margin-left:auto}
 .gm-barra select{padding:6px 10px;font-size:13px}
 @media (max-width:760px){.gm-barra .acciones{margin-left:0}}
+.gm-filtros{display:flex;flex-direction:column;gap:6px;margin-top:12px}
+.gm-filtros .chk{align-items:flex-start}.gm-filtros .chk input{margin-top:3px}
+.gm-bloq{margin-top:10px}.gm-bloq summary{cursor:pointer}
