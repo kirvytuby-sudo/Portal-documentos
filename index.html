@@ -15,7 +15,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Mis Documentos">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
-<link rel="stylesheet" href="estilos.css?v=19">
+<link rel="stylesheet" href="estilos.css?v=20">
 </head>
 <body>
 <main class="wrap">
@@ -87,11 +87,11 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
 import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged, setPersistence, browserSessionPersistence } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 import { getFirestore, doc, getDoc, setDoc, collection, addDoc, query, orderBy, limit, onSnapshot, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 import { getStorage, ref, uploadBytesResumable, getDownloadURL } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-storage.js";
-import { firebaseConfig, DOMINIO_EMPRESAS, MAX_MB, NOMBRE_DESPACHO, ALMACENAMIENTO } from "./config.js?v=19";
-import { iniciarActividad, cerrarActividad } from "./actividad.js?v=19";
-import { etiquetaPeriodo, periodoAnterior, checklistDe, opcionesTipo, estadoChecklist, opcionesPeriodoHTML } from "./comun.js?v=19";
-import { iniciarPWA } from "./pwa.js?v=19";
-import { leerAvisos, enviarAvisos } from "./avisos.js?v=19";
+import { firebaseConfig, DOMINIO_EMPRESAS, MAX_MB, NOMBRE_DESPACHO, ALMACENAMIENTO } from "./config.js?v=20";
+import { iniciarActividad, cerrarActividad } from "./actividad.js?v=20";
+import { etiquetaPeriodo, periodoAnterior, checklistDe, opcionesTipo, estadoChecklist, opcionesPeriodoHTML } from "./comun.js?v=20";
+import { iniciarPWA } from "./pwa.js?v=20";
+import { leerAvisos, enviarAvisos } from "./avisos.js?v=20";
 iniciarPWA(document.getElementById("bInstalar"));
 
 const app = initializeApp(firebaseConfig);

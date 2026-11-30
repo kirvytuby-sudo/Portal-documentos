@@ -15,7 +15,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Panel Docs">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
-<link rel="stylesheet" href="estilos.css?v=19">
+<link rel="stylesheet" href="estilos.css?v=20">
 </head>
 <body>
 <main class="wrap wide">
@@ -306,6 +306,47 @@
   </div>
 </div>
 
+<!-- Ficha de la empresa (datos, correos y referencias) -->
+<div id="modalEmp" class="visor hidden">
+  <div class="visor-caja chica ficha">
+    <div class="row between"><h3 style="margin:0" id="feTitulo">Empresa</h3><button class="x" id="feCerrar" title="Cerrar">×</button></div>
+    <div class="fe-tabs">
+      <button class="fe-tab on" data-fe="datos">Datos</button>
+      <button class="fe-tab" data-fe="correos">📧 Correos</button>
+      <button class="fe-tab" data-fe="refs">🔎 Referencias</button>
+    </div>
+    <div class="fe-sec" data-sec="datos">
+      <label class="lbl">Nombre o razón social *</label><input id="feNombre" maxlength="120">
+      <div class="fe-dos">
+        <div><label class="lbl">RFC</label><input id="feRfc" maxlength="13" class="mono" style="text-transform:uppercase"></div>
+        <div><label class="lbl">WhatsApp (10 dígitos)</label><input id="feTel" inputmode="tel" maxlength="15"></div>
+      </div>
+    </div>
+    <div class="fe-sec hidden" data-sec="correos">
+      <p class="muted small">Correos desde los que esta empresa te manda documentos. Para todo un dominio escribe <span class="mono">@dominio.com</span>.</p>
+      <div class="fe-chips" id="feCorreosChips"></div>
+      <div class="row"><input id="feCorreoNuevo" placeholder="correo@empresa.com o @empresa.com" style="flex:1"><button class="btn sm" id="feCorreoAdd">Agregar</button></div>
+    </div>
+    <div class="fe-sec hidden" data-sec="refs">
+      <p class="muted small">Datos para reconocer los documentos de esta empresa dentro de ZIP, PDF y Excel.</p>
+      <label class="lbl">Registros patronales IMSS <span class="small">(SIPARE, SUA, IDSE)</span></label>
+      <div class="fe-chips" id="feRegChips"></div>
+      <div class="row"><input id="feRegNuevo" class="mono" placeholder="Ej. Y1234567101" style="flex:1"><button class="btn sm" id="feRegAdd">Agregar</button></div>
+      <label class="lbl">Cuentas bancarias o CLABE <span class="small">(estados de cuenta)</span></label>
+      <div class="fe-chips" id="feCtaChips"></div>
+      <div class="row"><input id="feCtaNuevo" class="mono" inputmode="numeric" placeholder="Número de cuenta o CLABE" style="flex:1"><button class="btn sm" id="feCtaAdd">Agregar</button></div>
+      <label class="lbl">Otros nombres <span class="small">(nombre comercial, siglas, dueño…)</span></label>
+      <div class="fe-chips" id="feAliasChips"></div>
+      <div class="row"><input id="feAliasNuevo" placeholder="Ej. Gasolinera Iyoca" style="flex:1"><button class="btn sm" id="feAliasAdd">Agregar</button></div>
+    </div>
+    <p id="feMsg" class="msg"></p>
+    <div class="row" style="justify-content:flex-end;margin-top:6px">
+      <button class="btn" id="feCancelar">Cancelar</button>
+      <button class="btn primary" id="feGuardar">Guardar</button>
+    </div>
+  </div>
+</div>
+
 <!-- Mi Telegram -->
 <div id="modalTg" class="visor hidden">
   <div class="visor-caja chica">
@@ -350,12 +391,12 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
 import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged, createUserWithEmailAndPassword, updatePassword, sendPasswordResetEmail } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 import { getFirestore, collection, collectionGroup, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, deleteField, onSnapshot, query, orderBy, limit, serverTimestamp, writeBatch } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 import { getStorage, ref, deleteObject, uploadBytesResumable, getDownloadURL } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-storage.js";
-import { firebaseConfig, ADMIN_EMAILS, DOMINIO_EMPRESAS, NOMBRE_DESPACHO, ALMACENAMIENTO, MAX_MB } from "./config.js?v=19";
-import { iniciarActividad, cerrarActividad } from "./actividad.js?v=19";
-import { etiquetaPeriodo, periodoAnterior, checklistDe, opcionesTipo, estadoChecklist, opcionesPeriodoHTML, esOtros } from "./comun.js?v=19";
-import { iniciarPWA } from "./pwa.js?v=19";
-import { montarGmail } from "./gmail.js?v=19";
-import { leerAvisos, enviarAvisos, detectarChatTelegram, telegramEnviar, telegramBotUsuario, telegramEsperarCodigo } from "./avisos.js?v=19";
+import { firebaseConfig, ADMIN_EMAILS, DOMINIO_EMPRESAS, NOMBRE_DESPACHO, ALMACENAMIENTO, MAX_MB } from "./config.js?v=20";
+import { iniciarActividad, cerrarActividad } from "./actividad.js?v=20";
+import { etiquetaPeriodo, periodoAnterior, checklistDe, opcionesTipo, estadoChecklist, opcionesPeriodoHTML, esOtros } from "./comun.js?v=20";
+import { iniciarPWA } from "./pwa.js?v=20";
+import { montarGmail } from "./gmail.js?v=20";
+import { leerAvisos, enviarAvisos, detectarChatTelegram, telegramEnviar, telegramBotUsuario, telegramEsperarCodigo } from "./avisos.js?v=20";
 iniciarPWA(document.getElementById("bInstalar"));
 
 const app = initializeApp(firebaseConfig);
@@ -1333,6 +1374,73 @@ function renderEmpresas() {
         </div></div>`;
     }).join("");
 }
+// ---------- Ficha de la empresa (dentro de la app, sin ventanas del navegador) ----------
+let feEmp = null, feListas = {};
+const FE_LISTAS = {
+  correos: { chips: "feCorreosChips", input: "feCorreoNuevo", add: "feCorreoAdd",
+    limpiar: x => x.trim().toLowerCase(), valido: x => /^[^@\s]*@[^@\s]+\.[^@\s]+$/.test(x), error: "Escribe un correo (nombre@empresa.com) o un dominio (@empresa.com)." },
+  regPatronal: { chips: "feRegChips", input: "feRegNuevo", add: "feRegAdd",
+    limpiar: x => x.toUpperCase().replace(/[\s-]/g, ""), valido: x => /^[A-Z0-9]{8,14}$/.test(x), error: "El registro patronal tiene 11 caracteres (ej. Y1234567101)." },
+  cuentas: { chips: "feCtaChips", input: "feCtaNuevo", add: "feCtaAdd",
+    limpiar: x => x.replace(/\D/g, ""), valido: x => x.length >= 6 && x.length <= 20, error: "Escribe solo números: de 6 a 18 dígitos." },
+  alias: { chips: "feAliasChips", input: "feAliasNuevo", add: "feAliasAdd",
+    limpiar: x => x.trim().slice(0, 80), valido: x => x.length >= 3, error: "Escribe al menos 3 letras." }
+};
+function feSeccion(s) {
+  document.querySelectorAll("#modalEmp .fe-tab").forEach(b => b.classList.toggle("on", b.dataset.fe === s));
+  document.querySelectorAll("#modalEmp .fe-sec").forEach(d => d.classList.toggle("hidden", d.dataset.sec !== s));
+  ({ datos: "feNombre", correos: "feCorreoNuevo", refs: "feRegNuevo" })[s] && setTimeout(() => $(({ datos: "feNombre", correos: "feCorreoNuevo", refs: "feRegNuevo" })[s]).focus(), 50);
+}
+function fePintar() {
+  for (const [k, c] of Object.entries(FE_LISTAS))
+    $(c.chips).innerHTML = feListas[k].length ? feListas[k].map((v, i) => `<span class="chip">${esc(v)}<button data-fk="${k}" data-fi="${i}" title="Quitar">×</button></span>`).join("")
+      : '<span class="muted small">Ninguno todavía.</span>';
+}
+function feAgregar(k) {
+  const c = FE_LISTAS[k], v = c.limpiar($(c.input).value);
+  if (!v) return;
+  if (!c.valido(v)) return msg("feMsg", c.error, "err");
+  if (!feListas[k].includes(v)) feListas[k].push(v);
+  $(c.input).value = ""; msg("feMsg", ""); fePintar(); $(c.input).focus();
+}
+for (const [k, c] of Object.entries(FE_LISTAS)) {
+  $(c.add).onclick = () => feAgregar(k);
+  $(c.input).addEventListener("keydown", ev => { if (ev.key === "Enter") { ev.preventDefault(); feAgregar(k); } });
+  $(c.chips).onclick = ev => { const b = ev.target.closest("[data-fk]"); if (b) { feListas[b.dataset.fk].splice(+b.dataset.fi, 1); fePintar(); } };
+}
+function abrirFicha(e, seccion = "datos") {
+  feEmp = e;
+  $("feTitulo").textContent = e.nombre;
+  $("feNombre").value = e.nombre || ""; $("feRfc").value = e.rfc || ""; $("feTel").value = e.telefono || "";
+  feListas = { correos: [...(e.correos || [])], regPatronal: [...(e.regPatronal || [])], cuentas: [...(e.cuentas || [])], alias: [...(e.alias || [])] };
+  Object.values(FE_LISTAS).forEach(c => $(c.input).value = "");
+  msg("feMsg", ""); fePintar(); feSeccion(seccion);
+  $("modalEmp").classList.remove("hidden");
+}
+const feCerrar = () => { $("modalEmp").classList.add("hidden"); feEmp = null; };
+document.querySelectorAll("#modalEmp .fe-tab").forEach(b => b.onclick = () => feSeccion(b.dataset.fe));
+$("feCerrar").onclick = feCerrar; $("feCancelar").onclick = feCerrar;
+$("modalEmp").onclick = ev => { if (ev.target === $("modalEmp")) feCerrar(); };
+document.addEventListener("keydown", ev => { if (ev.key === "Escape" && !$("modalEmp").classList.contains("hidden")) feCerrar(); });
+$("feGuardar").onclick = async () => {
+  if (!feEmp) return;
+  // Lo que se quedó escrito sin pulsar "Agregar" también se guarda
+  for (const [k, c] of Object.entries(FE_LISTAS)) { const v = c.limpiar($(c.input).value); if (v && c.valido(v) && !feListas[k].includes(v)) feListas[k].push(v); }
+  const nombre = $("feNombre").value.trim();
+  if (!nombre) { feSeccion("datos"); return msg("feMsg", "El nombre es obligatorio.", "err"); }
+  const rfc = $("feRfc").value.trim().toUpperCase();
+  if (rfc && !/^[A-ZÑ&]{3,4}\d{6}[A-Z0-9]{3}$/.test(rfc)) { feSeccion("datos"); return msg("feMsg", "El RFC no tiene el formato correcto (12 o 13 caracteres).", "err"); }
+  $("feGuardar").disabled = true;
+  try {
+    await updateDoc(doc(db, "empresas", feEmp.id), {
+      nombre, rfc, telefono: $("feTel").value.replace(/[^\d+]/g, ""),
+      correos: feListas.correos, regPatronal: feListas.regPatronal, cuentas: feListas.cuentas, alias: feListas.alias
+    });
+    toast("✓ Empresa guardada"); feCerrar();
+  } catch (err) { console.error(err); msg("feMsg", "No se pudo guardar: " + (err.code || err.message), "err"); }
+  finally { $("feGuardar").disabled = false; }
+};
+
 const textoAcceso = e => `Hola, ${e.nombre}. Este es tu portal para enviarnos tus documentos:\n${linkDe(e.id)}\n\nTu PIN de acceso: ${pins.get(e.id)}\n\nPuedes subir PDFs, fotos, XML o Excel desde tu celular o computadora.`;
 
 $("listaEmp").onclick = async ev => {
@@ -1342,39 +1450,14 @@ $("listaEmp").onclick = async ev => {
     case "ver": pinVisible.has(e.id) ? pinVisible.delete(e.id) : pinVisible.add(e.id); renderEmpresas(); break;
     case "arch": irBandeja(e.id); break;
     case "checklist": abrirCk(e.id); break;
-    case "correos": {
-      const t = prompt(`Correos desde los que ${e.nombre} manda documentos (separados por coma).\nPara todo un dominio escribe @dominio.com`, (e.correos || []).join(", "));
-      if (t === null) return;
-      const l = [...new Set(t.split(/[,;\s]+/).map(x => x.trim().toLowerCase()).filter(x => /^[^@\s]*@[^@\s]+\.[^@\s]+$/.test(x)))];
-      await updateDoc(doc(db, "empresas", e.id), { correos: l }); toast(l.length ? `${l.length} correo(s) guardados` : "Correos borrados"); break;
-    }
-    case "refs": {
-      const lista = t => [...new Set(t.split(/[,;\n]+/).map(x => x.trim()).filter(Boolean))];
-      const rp = prompt(`Registros patronales del IMSS de ${e.nombre} (separados por coma).\nSirven para reconocer SIPARE, SUA e IDSE. Ej. Y1234567101`, (e.regPatronal || []).join(", "));
-      if (rp === null) return;
-      const cu = prompt(`Números de cuenta o CLABE de ${e.nombre} (separados por coma).\nSirven para reconocer sus estados de cuenta.`, (e.cuentas || []).join(", "));
-      if (cu === null) return;
-      const al = prompt(`Otros nombres con los que aparece ${e.nombre} (nombre comercial, siglas, nombre del dueño…), separados por coma:`, (e.alias || []).join(", "));
-      if (al === null) return;
-      await updateDoc(doc(db, "empresas", e.id), {
-        regPatronal: lista(rp).map(x => x.toUpperCase().replace(/[\s-]/g, "")),
-        cuentas: lista(cu).map(x => x.replace(/[^\d]/g, "")).filter(x => x.length >= 6),
-        alias: lista(al)
-      });
-      toast("Referencias guardadas"); break;
-    }
+    case "correos": abrirFicha(e, "correos"); break;
+    case "refs": abrirFicha(e, "refs"); break;
     case "copiar": await navigator.clipboard.writeText(textoAcceso(e)); toast("Link y PIN copiados"); break;
     case "wa": window.open(`https://wa.me/${telWa(e.telefono)}?text=${encodeURIComponent(textoAcceso(e))}`, "_blank"); break;
     case "activo":
       if (e.activo && !confirm(`¿Desactivar a ${e.nombre}? Ya no podrá subir documentos.`)) return;
       await updateDoc(doc(db, "empresas", e.id), { activo: !e.activo }); toast(e.activo ? "Empresa desactivada" : "Empresa activada"); break;
-    case "editar": {
-      const nombre = prompt("Nombre o razón social:", e.nombre); if (nombre === null || !nombre.trim()) return;
-      const rfc = prompt("RFC:", e.rfc || ""); if (rfc === null) return;
-      const tel = prompt("WhatsApp (10 dígitos):", e.telefono || ""); if (tel === null) return;
-      await updateDoc(doc(db, "empresas", e.id), { nombre: nombre.trim(), rfc: rfc.trim().toUpperCase(), telefono: tel.replace(/[^\d+]/g, "") });
-      toast("Datos actualizados"); break;
-    }
+    case "editar": abrirFicha(e, "datos"); break;
     case "pin": {
       const viejo = pins.get(e.id); if (!viejo) return toast("No hay PIN guardado para esta empresa.");
       if (!confirm(`¿Generar un PIN nuevo para ${e.nombre}? El anterior dejará de funcionar.`)) return;

@@ -170,3 +170,14 @@ img.logo{width:48px;height:48px;border-radius:14px;background:none;display:block
 .gm-filtros{display:flex;flex-direction:column;gap:6px;margin-top:12px}
 .gm-filtros .chk{align-items:flex-start}.gm-filtros .chk input{margin-top:3px}
 .gm-bloq{margin-top:10px}.gm-bloq summary{cursor:pointer}
+/* Ficha de empresa */
+.ficha{max-height:92vh;overflow:auto}
+.fe-tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);margin:12px 0 10px}
+.fe-tab{font:inherit;font-weight:600;background:none;border:0;border-bottom:3px solid transparent;padding:8px 12px;color:var(--muted);cursor:pointer}
+.fe-tab.on{color:var(--pri);border-color:var(--pri)}
+.fe-sec .lbl{margin-top:14px}
+.fe-dos{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.fe-chips{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
+.chip{display:inline-flex;align-items:center;gap:4px;background:var(--pri-soft);color:var(--pri);border-radius:99px;padding:4px 6px 4px 12px;font-size:13px;font-weight:600}
+.chip button{border:0;background:none;color:inherit;font-size:16px;line-height:1;cursor:pointer;padding:0 4px}
+@media (max-width:760px){.fe-dos{grid-template-columns:1fr}}
