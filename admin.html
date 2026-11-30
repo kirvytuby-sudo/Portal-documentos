@@ -15,7 +15,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Panel Docs">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
-<link rel="stylesheet" href="estilos.css?v=14">
+<link rel="stylesheet" href="estilos.css?v=15">
 </head>
 <body>
 <main class="wrap wide">
@@ -105,6 +105,17 @@
           <button id="aSubir" class="btn primary full" disabled>Subir documentos</button>
           <p id="aMsg" class="msg"></p>
         </details>
+        <div id="selBar" class="card sel-bar hidden">
+          <label class="chk"><input type="checkbox" id="selTodo"> <span id="selTodoTxt">Seleccionar todo</span></label>
+          <span id="selCuenta" class="muted small"></span>
+          <div class="acciones">
+            <button class="btn sm" id="selRev" disabled>✓ Marcar revisados</button>
+            <button class="btn sm" id="selClas" disabled>✏️ Periodo/tipo</button>
+            <button class="btn sm" id="selZip" disabled>⬇ ZIP</button>
+            <button class="btn sm danger" id="selDel" disabled>🗑 Eliminar seleccionados</button>
+            <button class="btn sm danger" id="selDelTodo">🗑 Eliminar todos</button>
+          </div>
+        </div>
         <div id="listaArch" class="lista"></div>
       </div>
     </div>
@@ -791,6 +802,8 @@ function renderDetalle(emp) {
     (!est || (est === "pend" ? !a.revisado : a.revisado)) &&
     (!txt || (a.nombre + " " + (a.nota || "")).toLowerCase().includes(txt)));
   porRuta = new Map(vistos.map(a => [a.path, a]));
+  [...seleccion].forEach(p => { if (!porRuta.has(p)) seleccion.delete(p); });
+  pintarSelBar();
   $("bRevTodo").disabled = !vistos.some(a => !a.revisado);
   $("bZip").disabled = !vistos.length;
   // Avisar si hay documentos en otros periodos o sin periodo
@@ -914,7 +927,8 @@ $("aSubir").onclick = async () => {
 
 function filaArchivo(a) {
   const img = a.url && (a.tipo || "").startsWith("image/") && !/hei[cf]/.test(a.tipo);
-  return `<div class="item ${a.revisado ? "" : "nuevo"}">
+  return `<div class="item ${a.revisado ? "" : "nuevo"} ${seleccion.has(a.path) ? "sel" : ""}">
+    <input type="checkbox" class="sel-chk" data-sel="${esc(a.path)}" ${seleccion.has(a.path) ? "checked" : ""} title="Seleccionar">
     <button class="ico ico-btn" data-act="ver" data-p="${esc(a.path)}" title="Vista previa">${img ? `<img loading="lazy" src="${esc(a.url)}" alt="">` : esc(ext(a.nombre))}</button>
     <div class="info">
       <button class="nm nm-btn" data-act="ver" data-p="${esc(a.path)}">${esc(a.nombre)}</button>
@@ -932,7 +946,64 @@ function filaArchivo(a) {
       <button class="btn sm danger" data-act="del" data-p="${esc(a.path)}">Eliminar</button>
     </div></div>`;
 }
+// ---------- Selección múltiple ----------
+const seleccion = new Set();
+const seleccionados = () => vistos.filter(a => seleccion.has(a.path));
+function pintarSelBar() {
+  const n = seleccion.size, tot = vistos.length;
+  $("selBar").classList.toggle("hidden", !tot);
+  $("selTodo").checked = tot > 0 && n === tot;
+  $("selTodo").indeterminate = n > 0 && n < tot;
+  $("selTodoTxt").textContent = `Seleccionar todo (${tot})`;
+  $("selCuenta").textContent = n ? `${n} seleccionado${n > 1 ? "s" : ""}` : "";
+  ["selRev", "selClas", "selZip", "selDel"].forEach(id => $(id).disabled = !n);
+  $("selDelTodo").textContent = `🗑 Eliminar todos (${tot})`;
+}
+$("selTodo").onchange = e => { seleccion.clear(); if (e.target.checked) vistos.forEach(a => seleccion.add(a.path)); renderArchivos(); };
+async function eliminarArchivo(a) {
+  if (a.ruta) {
+    try { await deleteObject(ref(storage(), a.ruta)); } catch (err) { if (err.code !== "storage/object-not-found") throw err; }
+    await deleteDoc(doc(db, a.path));
+  } else {
+    const s = await getDocs(collection(db, a.path, "partes"));
+    const wb = writeBatch(db); s.docs.forEach(d => wb.delete(d.ref)); wb.delete(doc(db, a.path));
+    await wb.commit();
+  }
+  cacheBlob.delete(a.path);
+}
+async function eliminarVarios(lista, texto) {
+  if (!lista.length) return;
+  const n = lista.length;
+  if (n >= 10) {
+    const r = prompt(`Vas a eliminar DEFINITIVAMENTE ${texto}: ${n} documento${n > 1 ? "s" : ""}. No se puede deshacer.\n\nEscribe ELIMINAR para confirmar:`);
+    if ((r || "").trim().toUpperCase() !== "ELIMINAR") return toast("No se eliminó nada.");
+  } else if (!confirm(`¿Eliminar definitivamente ${texto}: ${n} documento${n > 1 ? "s" : ""}?\nNo se puede deshacer.`)) return;
+  ["selDel", "selDelTodo"].forEach(id => $(id).disabled = true);
+  let ok = 0, mal = 0;
+  for (const a of lista) {
+    toast(`Eliminando ${ok + mal + 1} de ${n}…`);
+    try { await eliminarArchivo(a); seleccion.delete(a.path); ok++; } catch (err) { console.error(err); mal++; }
+  }
+  $("selDelTodo").disabled = false; pintarSelBar();
+  toast(mal ? `${ok} eliminados, ${mal} no se pudieron eliminar.` : `✓ ${ok} documento${ok > 1 ? "s eliminados" : " eliminado"}`);
+}
+$("selDel").onclick = () => eliminarVarios(seleccionados(), "los seleccionados");
+$("selDelTodo").onclick = () => eliminarVarios([...vistos], "todos los documentos de la lista");
+$("selRev").onclick = async () => {
+  const p = seleccionados().filter(a => !a.revisado).slice(0, 450);
+  if (!p.length) return toast("Los seleccionados ya están revisados.");
+  const wb = writeBatch(db); p.forEach(a => wb.update(doc(db, a.path), { revisado: true }));
+  await wb.commit(); toast(`${p.length} marcados como revisados`);
+};
+$("selClas").onclick = () => { const l = seleccionados(); if (l.length) abrirClas(l); };
+
 $("listaArch").onclick = async e => {
+  if (e.target.matches("[data-sel]")) {
+    const p = e.target.dataset.sel;
+    e.target.checked ? seleccion.add(p) : seleccion.delete(p);
+    e.target.closest(".item")?.classList.toggle("sel", e.target.checked);
+    return pintarSelBar();
+  }
   const b = e.target.closest("button[data-act]");
   if (b?.dataset.act === "revgrupo") {
     const p = vistos.filter(a => a.empresaId === b.dataset.emp && !a.revisado).slice(0, 450);
@@ -949,14 +1020,7 @@ $("listaArch").onclick = async e => {
   if (b.dataset.act === "del") {
     if (!confirm(`¿Eliminar definitivamente "${a.nombre}"? No se puede deshacer.`)) return;
     try {
-      if (a.ruta) {
-        try { await deleteObject(ref(storage(), a.ruta)); } catch (err) { if (err.code !== "storage/object-not-found") throw err; }
-        await deleteDoc(doc(db, a.path));
-      } else {
-        const s = await getDocs(collection(db, a.path, "partes"));
-        const wb = writeBatch(db); s.docs.forEach(d => wb.delete(d.ref)); wb.delete(doc(db, a.path));
-        await wb.commit();
-      }
+      await eliminarArchivo(a); seleccion.delete(a.path);
       toast("Archivo eliminado");
     } catch (err) { console.error(err); toast("No se pudo eliminar el archivo."); }
   }
@@ -1090,8 +1154,9 @@ const cargarJSZip = () => jszipCarga ??= new Promise((ok, mal) => {
   sc.onload = () => ok(window.JSZip); sc.onerror = mal; document.head.appendChild(sc);
 });
 const limpiarNombre = t => String(t || "").replace(/[\\/:*?"<>|]+/g, "_").trim() || "archivo";
+$("selZip").onclick = () => $("bZip").click();
 $("bZip").onclick = async () => {
-  const lista = [...vistos]; if (!lista.length) return;
+  const lista = seleccion.size ? seleccionados() : [...vistos]; if (!lista.length) return;
   const e = empresas.get($("fEmpresa").value), per = $("fPeriodo").value;
   if (lista.length > 150 && !confirm(`Son ${lista.length} archivos; puede tardar. ¿Continuar?`)) return;
   $("bZip").disabled = true;
