@@ -158,6 +158,30 @@ export function montarGmail(ctx) {
     }
   };
 
+  // ---------- Mantener las cuentas activas ----------
+  // Google solo da 1 hora de acceso a una página web y abrir su ventana de permiso exige un clic tuyo.
+  // Con esta opción, mientras tengas abierta la pestaña Gmail, cada vez que haces clic en cualquier parte
+  // se renueva sola UNA cuenta que esté vencida o sin activar (la ventana de Google se abre y cierra sola).
+  const LS_MANTENER = "portalGmailMantener";
+  let mantener = true;
+  try { mantener = localStorage.getItem(LS_MANTENER) !== "0"; } catch {}
+  const ultimoIntento = new Map();
+  let renovando = false;
+  const caja = document.createElement("label");
+  caja.className = "chk small"; caja.style.cssText = "display:flex;gap:8px;align-items:flex-start;margin:6px 0 10px";
+  caja.innerHTML = '<input type="checkbox" id="gmMantener"><span>🔄 <b>Mantener mis cuentas activas</b> — se renuevan solas con tu siguiente clic mientras tengas abierta esta pestaña <span class="muted">(para la revisión sin tocar nada usa 🤖 Revisión automática)</span></span>';
+  $("gmCuentas").before(caja);
+  $("gmMantener").checked = mantener;
+  $("gmMantener").onchange = e => { mantener = e.target.checked; try { localStorage.setItem(LS_MANTENER, mantener ? "1" : "0"); } catch {} };
+  const cuentaARenovar = () => cfg.cuentas.find(c => (tokens.get(c)?.exp || 0) < Date.now() + 10 * 60000 && Date.now() - (ultimoIntento.get(c) || 0) > 2 * 60000);
+  document.addEventListener("click", ev => {
+    if (!mantener || renovando || !cfg.clientId || $("tGmail").classList.contains("hidden")) return;
+    if (ev.target.closest("[data-gm],#gmConectar,#gmMantener")) return;     // esos botones ya manejan su propia ventana
+    const c = cuentaARenovar(); if (!c) return;
+    ultimoIntento.set(c, Date.now()); renovando = true;
+    pedirToken(c).then(() => pintarCuentas()).catch(() => {}).finally(() => { renovando = false; });
+  }, true);
+
   // ---------- Lectura de Gmail ----------
   async function api(cuenta, ruta) {
     const r = await fetch(API + ruta, { headers: { Authorization: "Bearer " + tokens.get(cuenta)?.t } });
