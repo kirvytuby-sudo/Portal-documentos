@@ -1,0 +1,14 @@
+# Nunca subir al repositorio publico
+_HISTORIAL/
+tests/
+node_modules/
+*.zip
+Portal-documentos-main/
+*.key
+*.pfx
+*.pem
+.env
+*.log
+PROBAR.bat
+SUBIR_PORTAL.bat
+CLAUDE.md

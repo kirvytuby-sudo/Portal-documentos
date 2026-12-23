@@ -7,7 +7,7 @@
 // =====================================================================
 import { doc, getDoc, setDoc, updateDoc, arrayUnion, serverTimestamp, collection, getDocs, writeBatch } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 import { etiquetaPeriodo, periodoAnterior, opcionesTipo, estadoChecklist, opcionesPeriodoHTML, esOtros } from "./comun.js";
-import { montarVistaPrevia } from "./vistaprevia.js?v=1";
+import { montarVistaPrevia } from "./vistaprevia.js?v=2";
 
 const SCOPE = "https://www.googleapis.com/auth/gmail.readonly";
 const API = "https://gmail.googleapis.com/gmail/v1/users/me/";

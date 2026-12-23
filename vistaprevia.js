@@ -18,6 +18,7 @@ export function montarVistaPrevia({ esc, toast, api, activa, b64u, extDe, textoD
     if (overlay) return;
     const st = document.createElement("style");
     st.textContent = `
+      #vpOv[hidden]{display:none!important}
       #vpOv{position:fixed;inset:0;background:rgba(15,23,42,.62);z-index:9999;display:flex;align-items:center;justify-content:center;padding:16px}
       #vpOv .vp{background:#fff;color:#0f172a;border-radius:14px;width:min(1040px,100%);height:min(92vh,900px);display:flex;flex-direction:column;box-shadow:0 20px 60px rgba(0,0,0,.35);overflow:hidden;font-family:inherit}
       #vpOv .vp-h{padding:12px 16px;border-bottom:1px solid #e2e8f0;display:flex;gap:10px;align-items:flex-start;justify-content:space-between}
