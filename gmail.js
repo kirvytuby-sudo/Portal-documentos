@@ -89,11 +89,11 @@ export function montarGmail(ctx) {
     pintarCuentas();
   }
   const guardarCfg = parcial => setDoc(cfgRef, parcial, { merge: true });
-  function fechaInicial() {
-    const fechas = Object.values(cfg.ultima || {}).map(x => x?.toDate?.()).filter(Boolean);
-    const d = fechas.length ? new Date(Math.min(...fechas) - 3 * 864e5) : (() => { const x = new Date(); x.setDate(1); x.setMonth(x.getMonth() - 1); return x; })();
-    return d.toISOString().slice(0, 10);
-  }
+  // La revisión es del MISMO DÍA: por defecto "Desde" = hoy (fecha local, no UTC). Se puede cambiar a mano.
+  const hoyISO = () => { const d = new Date(); return new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); };
+  let desdeManual = false;
+  function fechaInicial() { return hoyISO(); }
+  $("gmDesde").addEventListener("change", () => { desdeManual = $("gmDesde").value !== hoyISO(); });
   $("gmGuardarCfg").onclick = async () => {
     const id = $("gmClient").value.trim();
     if (!/\.apps\.googleusercontent\.com$/.test(id)) return toast("El ID de cliente termina en .apps.googleusercontent.com");
@@ -627,7 +627,7 @@ export function montarGmail(ctx) {
   // ---------- Entrada a la pestaña ----------
   let listo = false;
   return {
-    abrir() { cargarGIS().catch(e => toast(e.message)); if (!listo) { listo = true; cargarCfg(); } pintarCuentas(); pintarFaltantes(); },
+    abrir() { cargarGIS().catch(e => toast(e.message)); if (!listo) { listo = true; cargarCfg(); } if (!desdeManual) $("gmDesde").value = hoyISO(); pintarCuentas(); pintarFaltantes(); },
     refrescar() { if (!$("tGmail").classList.contains("hidden")) { pintarFaltantes(); if (resultados.length && !trabajando) pintarResultados(); } }
   };
 }
