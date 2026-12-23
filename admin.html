@@ -832,7 +832,7 @@ function llenarSelect() {
 function verEmpresa(id) {
   if (aSubiendo) return toast("Espera a que termine la subida."); aCola = []; aPintar(); msg("aMsg", "");
   $("fEmpresa").value = id; $("fTexto").value = ""; $("fTipo").value = "";
-  if (id) { $("fPeriodo").innerHTML = opcionesPeriodoHTML($("bPeriodo").value, true); $("aPeriodo").value = $("bPeriodo").value; }
+  if (id) { $("fPeriodo").innerHTML = opcionesPeriodoHTML("", true); $("aPeriodo").value = $("bPeriodo").value; }   // por defecto se ven TODOS los documentos
   cambiarEmpresa(); window.scrollTo(0, 0);
 }
 function cambiarEmpresa() {
