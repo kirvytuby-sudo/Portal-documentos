@@ -15,7 +15,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Panel Docs">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
-<link rel="stylesheet" href="estilos.css?v=21">
+<link rel="stylesheet" href="estilos.css?v=22">
 </head>
 <body>
 <main class="wrap wide">
@@ -1184,6 +1184,7 @@ async function visorAbrir(i) {
       const b = await obtenerBlob(a); if (vistos[vIdx] !== a) return;
       return renderPdfMovil(b, cuerpo, a);
     }
+    if (e === "zip") { const b = await obtenerBlob(a); if (vistos[vIdx] !== a) return; return renderZip(b, cuerpo, a); }
     if (a.url && (esImg || esPdf)) src = a.url;
     else if (esImg || esPdf || esTexto) { const b = await obtenerBlob(a); if (vistos[vIdx] !== a) return; vUrl = src = URL.createObjectURL(b); if (esTexto) { cuerpo.innerHTML = `<pre class="visor-texto">${esc(formatearXML(await b.text()))}</pre>`; return; } }
     if (esImg) cuerpo.innerHTML = `<img src="${src}" alt="">`;
@@ -1192,6 +1193,42 @@ async function visorAbrir(i) {
       Este tipo de archivo (${esc(e.toUpperCase())}) no tiene vista previa.<br><br><button class="btn primary" id="vDesc2">⬇ Descargar para abrirlo</button></div>`;
     $("vDesc2")?.addEventListener("click", visorDescargar);
   } catch (err) { console.error(err); cuerpo.innerHTML = '<div class="visor-msg">No se pudo cargar la vista previa. Intenta descargarlo.</div>'; }
+}
+// Vista previa de un ZIP: lista de archivos a la izquierda y el contenido del archivo elegido a la derecha
+async function renderZip(blob, cuerpo, a) {
+  try {
+    const JSZip = await cargarJSZip(), zip = await JSZip.loadAsync(blob);
+    if (vistos[vIdx] !== a) return;
+    const files = Object.values(zip.files).filter(f => !f.dir && !/(^|\/)(__MACOSX|\.)/.test(f.name)).sort((x, y) => x.name.localeCompare(y.name, "es", { numeric: true }));
+    if (!files.length) { cuerpo.innerHTML = '<div class="visor-msg">El ZIP está vacío.</div>'; return; }
+    cuerpo.innerHTML = `<div class="zip-vista"><div class="zip-lista"><div class="zip-tit">📦 ${files.length} archivo${files.length > 1 ? "s" : ""} dentro del ZIP</div>
+      ${files.map((f, i) => `<button class="zip-fila" data-i="${i}" title="${esc(f.name)}"><span class="zn">${esc(f.name.split("/").pop())}</span><span class="zc">${esc(f.name.includes("/") ? f.name.split("/").slice(0, -1).join("/") : "")}</span></button>`).join("")}
+      </div><div class="zip-visor" id="zipVisor"><div class="visor-msg">Elige un archivo de la izquierda para verlo aquí.</div></div></div>`;
+    let urlZ = null;
+    const mostrar = async i => {
+      cuerpo.querySelectorAll(".zip-fila").forEach(b => b.classList.toggle("sel", +b.dataset.i === i));
+      const f = files[i], nom = f.name.split("/").pop(), x = ext(nom), box = $("zipVisor");
+      if (urlZ) { URL.revokeObjectURL(urlZ); urlZ = null; }
+      box.innerHTML = '<div class="visor-msg">Cargando…</div>';
+      const datos = await f.async("uint8array"); if (vistos[vIdx] !== a) return;
+      const bajar = `<button class="btn sm" id="zipDesc">⬇ Descargar este archivo</button>`;
+      if (["csv", "txt", "xml"].includes(x)) {
+        let t = new TextDecoder("utf-8").decode(datos); if (t.includes("\uFFFD")) t = new TextDecoder("windows-1252").decode(datos);
+        box.innerHTML = `<pre class="visor-texto">${esc(x === "xml" ? formatearXML(t) : t)}</pre>`;
+      } else if (["jpg", "jpeg", "png", "webp", "gif"].includes(x)) {
+        urlZ = URL.createObjectURL(new Blob([datos], { type: "image/" + (x === "jpg" ? "jpeg" : x) })); box.innerHTML = `<img src="${urlZ}" alt="">`;
+      } else if (x === "pdf") {
+        urlZ = URL.createObjectURL(new Blob([datos], { type: "application/pdf" })); box.innerHTML = `<iframe src="${urlZ}" title="PDF"></iframe>`;
+      } else box.innerHTML = `<div class="visor-msg">${esc(nom)}<br><span style="opacity:.7;font-size:13px">No tiene vista previa aquí.</span><br><br>${bajar}</div>`;
+      $("zipDesc")?.addEventListener("click", () => descargarBlob(new Blob([datos]), nom));
+    };
+    cuerpo.querySelector(".zip-lista").onclick = ev => { const b = ev.target.closest(".zip-fila"); if (b) mostrar(+b.dataset.i); };
+    mostrar(0);
+  } catch (err) {
+    console.error(err);
+    cuerpo.innerHTML = '<div class="visor-msg">No se pudo abrir el ZIP aquí.<br><br><button class="btn primary" id="vDesc3">⬇ Descargar para abrirlo</button></div>';
+    $("vDesc3")?.addEventListener("click", visorDescargar);
+  }
 }
 function formatearXML(t) {
   if (!/^\s*</.test(t)) return t;
