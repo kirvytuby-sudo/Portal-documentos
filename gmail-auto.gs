@@ -97,12 +97,23 @@ function procesarCorreo_(m, ctx, resumen) {
   const items = [];
   adj.forEach(a => {
     if (/\.zip$/i.test(a.getName()) || /zip/.test(a.getContentType())) {
-      try { expandirZip_(a, a.getName(), 0).forEach(x => items.push(analizar_(Object.assign({}, base, x), ctx))); }
+      try {
+        const dentro = expandirZip_(a, a.getName(), 0).map(x => analizar_(Object.assign({}, base, x), ctx));
+        if (dentro.some(x => (x.ruta || "").indexOf("/") >= 0)) {
+          // ZIP con una CARPETA: se guarda completo (el .zip tal cual) para que tú decidas qué hacer con él
+          const c = analizar_(Object.assign({}, base, { nombre: a.getName(), blob: a.copyBlob(), texto: dentro.map(x => x.texto || "").join("\n").slice(0, 30000), esCarpeta: true }), ctx);
+          const emps = dentro.filter(x => x.empId).map(x => x.empId).filter((v, i, l) => l.indexOf(v) === i);
+          if (!c.empId && emps.length === 1) { const d = dentro.find(x => x.empId); c.empId = d.empId; c.empNombre = d.empNombre; c.por = "contenido de la carpeta"; c.categoria = d.categoria; }
+          items.push(c);
+        } else dentro.forEach(x => items.push(x));
+      }
       catch (e) { items.push(Object.assign({}, base, { nombre: a.getName(), blob: a.copyBlob(), error: "ZIP dañado o con contraseña" })); }
     } else if (TIPOS[ext_(a.getName())]) items.push(analizar_(Object.assign({}, base, { nombre: a.getName(), blob: a.copyBlob() }), ctx));
   });
   heredar_(items, ctx);
-  if (!items.some(x => x.empId)) { resumen.ocultos++; return items.length; }
+  // Si no se reconoció la empresa: si el remitente no es publicidad, queda "por revisar" en el panel para elegirla
+  // (al elegirla ahí con "Recordar remitente", la próxima vez ya se clasifica sola)
+  if (!items.some(x => x.empId) && (conocido === false) && esPubli_(de, m) && !tieneXmlZip) { resumen.ocultos++; return items.length; }
 
   items.forEach(x => {
     if (x.error || x.blob.getBytes().length > CFG.maxMB * 1048576) return;
@@ -114,7 +125,7 @@ function procesarCorreo_(m, ctx, resumen) {
 }
 
 /* ===================== Lectura de archivos ===================== */
-const TIPOS = { pdf: "application/pdf", xml: "text/xml", csv: "text/csv", txt: "text/plain", xls: "application/vnd.ms-excel",
+const TIPOS = { zip: "application/zip", pdf: "application/pdf", xml: "text/xml", csv: "text/csv", txt: "text/plain", xls: "application/vnd.ms-excel",
   xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", doc: "application/msword",
   docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
   jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", heic: "image/heic", webp: "image/webp" };

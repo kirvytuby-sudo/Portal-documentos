@@ -336,7 +336,20 @@ export function montarGmail(ctx) {
               let dentro;
               try { dentro = await expandirZip(bytes, p.filename); }
               catch (e) { return [clasificar({ ...base, nombre: p.filename, bytes, error: "ZIP dañado o con contraseña" })]; }
-              const out = []; for (const x of dentro) out.push(await analizar({ ...base, ...x })); return out;
+              const out = []; for (const x of dentro) out.push(await analizar({ ...base, ...x }));
+              // ZIP que trae una CARPETA: se guarda completo (el .zip tal cual) para que tú decidas qué hacer con él
+              if (dentro.some(x => (x.ruta || "").includes("/"))) {
+                const texto = out.map(x => x.texto || "").join("\n").slice(0, 30000);
+                const emps = [...new Set(out.filter(x => x.empId).map(x => x.empId))];
+                const c = clasificar({ ...base, nombre: p.filename, bytes, texto, esCarpeta: true, nArch: dentro.length });
+                if (!c.empId && emps.length === 1) {
+                  const e = empresas().get(emps[0]);
+                  c.empId = emps[0]; c.por = "contenido de la carpeta"; c.incluir = true;
+                  c.categoria = categoria(checklist(e), `${c.asunto} ${c.nombre}`, null, e);
+                }
+                return [c];
+              }
+              return out;
             }
             return TIPOS[extDe(p.filename)] ? [await analizar({ ...base, nombre: p.filename, bytes })] : [];
           };
@@ -483,6 +496,7 @@ export function montarGmail(ctx) {
         <label class="chk"><input type="checkbox" data-f="incluir" ${r.incluir ? "checked" : ""} ${r.estado === "ok" ? "disabled" : ""}></label>
         <div class="info">
           <div class="nm">${esc(r.nombre)} <span class="muted small">${tamTxt(r.bytes.length)}</span>
+            ${r.esCarpeta ? `<span class="tag gris">📦 carpeta completa · ${r.nArch} archivos</span>` : ""}
             ${r.zip ? `<span class="tag gris">📦 ${esc(r.zip)}${r.ruta && r.ruta.includes("/") ? " / " + esc(r.ruta.split("/").slice(0, -1).join("/")) : ""}</span>` : ""}
             ${r.cfdi ? `<span class="tag azul">CFDI ${esc(r.cfdi.tipo)} ${r.cfdi.total ? "$" + esc(r.cfdi.total) : ""}</span>` : ""}
             ${r.estado === "ok" ? '<span class="tag ok">✓ Importado</span>' : r.estado === "dup" ? '<span class="tag gris">Ya estaba</span>' : r.estado ? `<span class="tag off">${esc(r.estado)}</span>` : ""}
