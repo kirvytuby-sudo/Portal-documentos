@@ -85,6 +85,7 @@
           <select id="fTipo"></select>
           <select id="fEstado"><option value="">Todos los estados</option><option value="pend">Pendientes</option><option value="rev">Revisados</option></select>
           <input id="fTexto" placeholder="Buscar por nombre o nota">
+          <button class="btn" id="bNuevaCarpeta" title="Crear una carpeta para ordenar documentos">📁 Nueva carpeta</button>
           <button class="btn" id="bZip" title="Descargar lo que se ve en la lista">⬇ ZIP</button>
           <button class="btn" id="bRevTodo">✓ Revisar todos</button>
         </div>
@@ -105,10 +106,12 @@
           <button id="aSubir" class="btn primary full" disabled>Subir documentos</button>
           <p id="aMsg" class="msg"></p>
         </details>
+        <div id="carpetasBox"></div>
         <div id="selBar" class="card sel-bar hidden">
           <label class="chk"><input type="checkbox" id="selTodo"> <span id="selTodoTxt">Seleccionar todo</span></label>
           <span id="selCuenta" class="muted small"></span>
           <div class="acciones">
+            <select id="selMover" class="sel-mover" disabled title="Mover los seleccionados a una carpeta"><option value="">📁 Mover a…</option></select>
             <button class="btn sm" id="selRev" disabled>✓ Marcar revisados</button>
             <button class="btn sm" id="selClas" disabled>✏️ Periodo/tipo</button>
             <button class="btn sm" id="selZip" disabled>⬇ ZIP</button>
@@ -829,7 +832,9 @@ $("aPeriodo").innerHTML = opcionesPeriodoHTML(periodoAnterior());
 function llenarSelect() {
   if ($("fEmpresa").value && !empresas.has($("fEmpresa").value)) verEmpresa("");
 }
+let carpetaActual = "";            // "" = fuera de carpetas
 function verEmpresa(id) {
+  carpetaActual = "";
   if (aSubiendo) return toast("Espera a que termine la subida."); aCola = []; aPintar(); msg("aMsg", "");
   $("fEmpresa").value = id; $("fTexto").value = ""; $("fTipo").value = "";
   if (id) { $("fPeriodo").innerHTML = opcionesPeriodoHTML("", true); $("aPeriodo").value = $("bPeriodo").value; }   // por defecto se ven TODOS los documentos
@@ -911,7 +916,9 @@ function renderDetalle(emp) {
     (!per || a.periodo === per) && (!sinPeriodo || per || !a.periodo) &&
     (!$("fTipo").value || ($("fTipo").value === "__sin" ? !a.categoria : a.categoria === $("fTipo").value)) &&
     (!est || (est === "pend" ? !a.revisado : a.revisado)) &&
-    (!txt || (a.nombre + " " + (a.nota || "")).toLowerCase().includes(txt)));
+    (!txt || (a.nombre + " " + (a.nota || "")).toLowerCase().includes(txt)) &&
+    (txt || (a.carpeta || "") === carpetaActual));      // al buscar se mira en todas las carpetas
+  pintarCarpetas(e, base);
   porRuta = new Map(vistos.map(a => [a.path, a]));
   [...seleccion].forEach(p => { if (!porRuta.has(p)) seleccion.delete(p); });
   pintarSelBar();
@@ -925,7 +932,7 @@ function renderDetalle(emp) {
     $("detAviso").classList.remove("hidden");
   } else $("detAviso").classList.add("hidden");
   $("listaArch").innerHTML = vistos.length ? vistos.map(filaArchivo).join("")
-    : `<div class="card muted" style="text-align:center">${est === "pend" ? "🎉 No hay documentos pendientes." : per ? "Sin documentos en " + etiquetaPeriodo(per) + "." : "Sin documentos."}</div>`;
+    : `<div class="card muted" style="text-align:center">${est === "pend" ? "🎉 No hay documentos pendientes." : per ? "Sin documentos en " + etiquetaPeriodo(per) + "." : carpetaActual ? "Esta carpeta está vacía. Arrastra aquí documentos o usa 📁 Mover a…" : "Sin documentos."}</div>`;
   if (!$("visor").classList.contains("hidden")) {
     const i = vistos.findIndex(x => x.path === vPath);
     if (i >= 0) { vIdx = i; visorPintarBarra(); }
@@ -1008,7 +1015,9 @@ async function subirAEmpresa(empId, it, nota, periodo, categoria, extra = {}) {
     const task = uploadBytesResumable(ref(storage(), ruta), p.blob, { contentType: p.tipo });
     await new Promise((ok, mal) => task.on("state_changed", s => aProgreso(it, s.bytesTransferred / s.totalBytes * 100), mal, ok));
     const url = await getDownloadURL(task.snapshot.ref);
-    await setDoc(extra.id ? doc(db, "empresas", empId, "archivos", extra.id) : doc(collection(db, "empresas", empId, "archivos")), { ...base, ruta, url, tamano: p.blob.size, almacen: "st" });
+    const dRef = extra.id ? doc(db, "empresas", empId, "archivos", extra.id) : doc(collection(db, "empresas", empId, "archivos"));
+    await setDoc(dRef, { ...base, ruta, url, tamano: p.blob.size, almacen: "st" });
+    if (extra.carpeta) await updateDoc(dRef, { carpeta: extra.carpeta });
   } else {
     const bytes = new Uint8Array(await p.blob.arrayBuffer());
     const n = Math.max(1, Math.ceil(bytes.length / PARTE));
@@ -1018,6 +1027,7 @@ async function subirAEmpresa(empId, it, nota, periodo, categoria, extra = {}) {
       aProgreso(it, (i + 1) / n * 100);
     }
     await setDoc(aRef, { ...base, tamano: bytes.length, almacen: "fs", partes: n });
+    if (extra.carpeta) await updateDoc(aRef, { carpeta: extra.carpeta });   // se pone después: las reglas de creación no conocen este campo
   }
 }
 $("aSubir").onclick = async () => {
@@ -1027,7 +1037,7 @@ $("aSubir").onclick = async () => {
   const nota = $("aNota").value.trim().slice(0, 300);
   let ok = 0, fallos = 0;
   for (const it of aCola) {
-    try { await subirAEmpresa(empId, it, nota, $("aPeriodo").value, $("aTipo").value); it.estado = "ok"; ok++; }
+    try { await subirAEmpresa(empId, it, nota, $("aPeriodo").value, $("aTipo").value, { carpeta: carpetaActual }); it.estado = "ok"; ok++; }
     catch (e) { console.error(e); it.estado = "error"; it.pct = 0; fallos++; }
   }
   aCola = aCola.filter(x => x.estado !== "ok");
@@ -1036,9 +1046,136 @@ $("aSubir").onclick = async () => {
   else msg("aMsg", `${ok} subidos, ${fallos} con error. Vuelve a intentar.`, "err");
 };
 
+// ---------- Carpetas dentro de cada empresa ----------
+// La lista de carpetas vive en el documento de la empresa (campo "carpetas") y cada archivo guarda su carpeta en el campo "carpeta".
+const limpiarNombreCarpeta = s => String(s || "").replace(/[\/\\]/g, " ").replace(/\s+/g, " ").trim().slice(0, 60);
+const archivoPorRuta = p => (filtrados ?? todos).find(a => a.path === p);
+function pintarCarpetas(e, base) {
+  const box = $("carpetasBox"), lista = e?.carpetas || [];
+  const cuenta = n => base.filter(a => (a.carpeta || "") === n).length;
+  if (carpetaActual) {
+    box.innerHTML = `<div class="card carp-cab" data-drop="${esc(carpetaActual)}">
+      <button class="btn sm" id="carpUp" data-drop="__raiz" title="Volver (suelta aquí documentos para sacarlos de la carpeta)">← Todas las carpetas</button>
+      <b>📂 ${esc(carpetaActual)}</b><span class="muted small">${cuenta(carpetaActual)} documento${cuenta(carpetaActual) === 1 ? "" : "s"} · arrastra aquí documentos o carpetas de tu PC</span>
+      <span class="acciones"><button class="btn sm" id="carpRen">✏️ Renombrar</button><button class="btn sm danger" id="carpDel">🗑 Eliminar carpeta</button></span></div>`;
+  } else {
+    box.innerHTML = `<div class="carp-grid">${lista.map(n => `<div class="carp" data-carp="${esc(n)}" data-drop="${esc(n)}" title="Abrir · suelta aquí documentos para guardarlos en esta carpeta"><span class="carp-ico">📁</span><span class="carp-nom">${esc(n)}</span><span class="carp-n">${cuenta(n)}</span></div>`).join("")}
+      <div class="carp carp-nueva" data-drop="__nueva" title="Suelta aquí una carpeta de tu PC"><span class="carp-ico">⬇</span><span class="carp-nom">Arrastra aquí una carpeta de tu PC para crearla con sus archivos</span></div></div>`;
+  }
+  const sel = $("selMover");
+  sel.innerHTML = '<option value="">📁 Mover a…</option>' + (carpetaActual ? '<option value="__raiz">⬅ Fuera de carpetas</option>' : "")
+    + lista.filter(n => n !== carpetaActual).map(n => `<option value="${esc(n)}">${esc(n)}</option>`).join("") + '<option value="__nueva">➕ Nueva carpeta…</option>';
+  sel.disabled = !seleccion.size;
+}
+async function crearCarpeta(empId, nombre) {
+  nombre = limpiarNombreCarpeta(nombre); if (!nombre) return "";
+  const e = empresas.get(empId), ya = e?.carpetas || [];
+  const existente = ya.find(x => x.toLowerCase() === nombre.toLowerCase()); if (existente) return existente;
+  const nuevas = [...ya, nombre]; await updateDoc(doc(db, "empresas", empId), { carpetas: nuevas }); if (e) e.carpetas = nuevas;
+  return nombre;
+}
+async function moverDocs(lista, nombre) {
+  const l = lista.filter(a => a && (a.carpeta || "") !== nombre); if (!l.length) return toast("Ya están en esa carpeta.");
+  for (let i = 0; i < l.length; i += 450) {
+    const wb = writeBatch(db); l.slice(i, i + 450).forEach(a => wb.update(doc(db, a.path), { carpeta: nombre ? nombre : deleteField() })); await wb.commit();
+  }
+  seleccion.clear(); toast(`${l.length} documento${l.length > 1 ? "s" : ""} ${nombre ? "movido" + (l.length > 1 ? "s" : "") + " a “" + nombre + "”" : "sacado" + (l.length > 1 ? "s" : "") + " de la carpeta"}`);
+}
+$("bNuevaCarpeta").onclick = async () => {
+  const empId = $("fEmpresa").value; if (!empId) return;
+  const n = prompt("Nombre de la nueva carpeta:"); if (!n) return;
+  try { const nom = await crearCarpeta(empId, n); if (nom) { carpetaActual = nom; seleccion.clear(); renderArchivos(); } }
+  catch (err) { console.error(err); toast("No se pudo crear la carpeta."); }
+};
+$("carpetasBox").addEventListener("click", async ev => {
+  const empId = $("fEmpresa").value, c = ev.target.closest("[data-carp]");
+  if (c) { carpetaActual = c.dataset.carp; seleccion.clear(); return renderArchivos(); }
+  if (ev.target.closest("#carpUp")) { carpetaActual = ""; seleccion.clear(); return renderArchivos(); }
+  const e = empresas.get(empId);
+  if (ev.target.closest("#carpRen")) {
+    const nuevo = limpiarNombreCarpeta(prompt("Nuevo nombre de la carpeta:", carpetaActual)); if (!nuevo || nuevo === carpetaActual) return;
+    if ((e?.carpetas || []).some(x => x.toLowerCase() === nuevo.toLowerCase())) return toast("Ya existe una carpeta con ese nombre.");
+    const docs = (filtrados ?? todos).filter(a => a.empresaId === empId && a.carpeta === carpetaActual);
+    await updateDoc(doc(db, "empresas", empId), { carpetas: (e?.carpetas || []).map(x => x === carpetaActual ? nuevo : x) });
+    for (let i = 0; i < docs.length; i += 450) { const wb = writeBatch(db); docs.slice(i, i + 450).forEach(a => wb.update(doc(db, a.path), { carpeta: nuevo })); await wb.commit(); }
+    carpetaActual = nuevo; toast("Carpeta renombrada"); renderArchivos();
+  }
+  if (ev.target.closest("#carpDel")) {
+    const docs = (filtrados ?? todos).filter(a => a.empresaId === empId && a.carpeta === carpetaActual);
+    if (!confirm(`¿Eliminar la carpeta “${carpetaActual}”?\n\nLos ${docs.length} documento(s) NO se borran: regresan a la lista principal.`)) return;
+    await updateDoc(doc(db, "empresas", empId), { carpetas: (e?.carpetas || []).filter(x => x !== carpetaActual) });
+    for (let i = 0; i < docs.length; i += 450) { const wb = writeBatch(db); docs.slice(i, i + 450).forEach(a => wb.update(doc(db, a.path), { carpeta: deleteField() })); await wb.commit(); }
+    carpetaActual = ""; toast("Carpeta eliminada"); renderArchivos();
+  }
+});
+$("selMover").onchange = async ev => {
+  let v = ev.target.value; ev.target.value = ""; if (!v) return;
+  const empId = $("fEmpresa").value, l = seleccionados(); if (!l.length) return;
+  try {
+    if (v === "__nueva") { const n = prompt("Nombre de la nueva carpeta:"); if (!n) return; v = await crearCarpeta(empId, n); if (!v) return; }
+    await moverDocs(l, v === "__raiz" ? "" : v);
+  } catch (err) { console.error(err); toast("No se pudo mover."); }
+};
+// Arrastrar documentos de la lista hacia una carpeta
+$("listaArch").addEventListener("dragstart", ev => {
+  const it = ev.target.closest?.(".item[data-path]"); if (!it) return;
+  const p = it.dataset.path, paths = seleccion.has(p) ? [...seleccion] : [p];
+  ev.dataTransfer.setData("application/x-portal-docs", JSON.stringify(paths)); ev.dataTransfer.setData("text/plain", `${paths.length} documento(s)`); ev.dataTransfer.effectAllowed = "move";
+});
+const esArrastreDocs = dt => [...(dt?.types || [])].includes("application/x-portal-docs");
+const esArrastrePC = dt => [...(dt?.types || [])].includes("Files");
+$("carpetasBox").addEventListener("dragover", ev => { const z = ev.target.closest("[data-drop]"); if (!z) return; ev.preventDefault(); document.querySelectorAll("#carpetasBox .over").forEach(x => x !== z && x.classList.remove("over")); z.classList.add("over"); });
+$("carpetasBox").addEventListener("dragleave", ev => { const z = ev.target.closest("[data-drop]"); if (z && !z.contains(ev.relatedTarget)) z.classList.remove("over"); });
+$("carpetasBox").addEventListener("drop", async ev => {
+  const z = ev.target.closest("[data-drop]"); if (!z) return;
+  ev.preventDefault(); z.classList.remove("over");
+  const destino = z.dataset.drop, empId = $("fEmpresa").value, dt = ev.dataTransfer;
+  try {
+    if (esArrastreDocs(dt)) {
+      if (destino === "__nueva") return toast("Suelta los documentos sobre una carpeta, o créala con 📁 Nueva carpeta.");
+      const paths = JSON.parse(dt.getData("application/x-portal-docs") || "[]");
+      return await moverDocs(paths.map(archivoPorRuta), destino === "__raiz" ? "" : destino);
+    }
+    if (esArrastrePC(dt)) await subirDesdePC(dt, destino === "__raiz" ? "" : destino, empId);
+  } catch (err) { console.error(err); toast("No se pudo completar: " + (err.message || "error")); }
+});
+// Subir archivos o carpetas arrastrados desde la PC. Una carpeta suelta en el área general crea su propia carpeta;
+// soltada sobre una carpeta existente, sus archivos se guardan dentro de ella.
+async function subirDesdePC(dt, destino, empId) {
+  const entradas = [...(dt.items || [])].map(i => i.webkitGetAsEntry?.()).filter(Boolean);   // se leen antes de cualquier await
+  const sueltos = entradas.length ? [] : [...dt.files].map(f => ({ file: f }));
+  const lote = [];
+  const leer = async (en, carpeta) => {
+    if (en.isFile) { try { lote.push({ file: await new Promise((ok, mal) => en.file(ok, mal)), carpeta }); } catch {} return; }
+    const rd = en.createReader(); let parte;
+    do { parte = await new Promise((ok, mal) => rd.readEntries(ok, mal)); for (const h of parte) await leer(h, carpeta); } while (parte.length);
+  };
+  const nuevasCarpetas = new Set();
+  for (const en of entradas) {
+    let carpeta = destino && destino !== "__nueva" ? destino : "";
+    if (en.isDirectory && (!destino || destino === "__nueva")) { carpeta = await crearCarpeta(empId, en.name); if (carpeta) nuevasCarpetas.add(carpeta); }
+    await leer(en, carpeta);
+  }
+  sueltos.forEach(s => lote.push({ file: s.file, carpeta: destino && destino !== "__nueva" ? destino : "" }));
+  if (destino === "__nueva" && !nuevasCarpetas.size) return toast("Arrastra una CARPETA aquí. Para archivos sueltos, suéltalos sobre una carpeta.");
+  const validos = [], rech = [];
+  for (const x of lote) {
+    const comprimible = /^image\/(jpeg|png|webp)$/.test(x.file.type) && x.file.size <= 40 * 1048576;
+    if (x.file.size > MAX_MB * 1048576 && !comprimible) rech.push(`${x.file.name} (más de ${MAX_MB} MB)`);
+    else if (!PERMITIDO.test(tipoDe(x.file))) rech.push(`${x.file.name} (tipo no permitido)`);
+    else validos.push(x);
+  }
+  let ok = 0, fallos = 0;
+  for (const x of validos) {
+    toast(`Subiendo ${ok + fallos + 1} de ${validos.length}…`);
+    try { await subirAEmpresa(empId, { file: x.file, pct: 0 }, "", "", "", { carpeta: x.carpeta }); ok++; } catch (e) { console.error(e); fallos++; }
+  }
+  toast(`✓ ${ok} subido${ok === 1 ? "" : "s"}${fallos ? `, ${fallos} con error` : ""}${rech.length ? `, ${rech.length} omitido${rech.length > 1 ? "s" : ""} (${rech.slice(0, 3).join(", ")}${rech.length > 3 ? "…" : ""})` : ""}.`);
+}
+
 function filaArchivo(a) {
   const img = a.url && (a.tipo || "").startsWith("image/") && !/hei[cf]/.test(a.tipo);
-  return `<div class="item ${a.revisado ? "" : "nuevo"} ${seleccion.has(a.path) ? "sel" : ""}">
+  return `<div class="item ${a.revisado ? "" : "nuevo"} ${seleccion.has(a.path) ? "sel" : ""}" draggable="true" data-path="${esc(a.path)}">
     <input type="checkbox" class="sel-chk" data-sel="${esc(a.path)}" ${seleccion.has(a.path) ? "checked" : ""} title="Seleccionar">
     <button class="ico ico-btn" data-act="ver" data-p="${esc(a.path)}" title="Vista previa">${img ? `<img loading="lazy" src="${esc(a.url)}" alt="">` : esc(ext(a.nombre))}</button>
     <div class="info">
@@ -1046,6 +1183,7 @@ function filaArchivo(a) {
       <div class="muted small">${fmt(a.fecha?.toDate?.())} · ${tam(a.tamano)}
         ${a.periodo ? ` · <span class="tag gris">${etiquetaPeriodo(a.periodo)}</span>` : ""}
         ${a.categoria ? ` <span class="tag azul">${esc(a.categoria)}</span>` : ""}
+        ${a.carpeta && !carpetaActual ? ` <span class="tag gris">📁 ${esc(a.carpeta)}</span>` : ""}
         ${a.origen === "despacho" ? ` <span class="tag gris">Subido por ${esc(nombreUsuario(a.subidoPor || ""))}</span>` : ""}</div>
       ${a.nota ? `<div class="small nota">“${esc(a.nota)}”</div>` : ""}
     </div>
@@ -1067,7 +1205,7 @@ function pintarSelBar() {
   $("selTodo").indeterminate = n > 0 && n < tot;
   $("selTodoTxt").textContent = `Seleccionar todo (${tot})`;
   $("selCuenta").textContent = n ? `${n} seleccionado${n > 1 ? "s" : ""}` : "";
-  ["selRev", "selClas", "selZip", "selDel"].forEach(id => $(id).disabled = !n);
+  ["selRev", "selClas", "selZip", "selDel", "selMover"].forEach(id => $(id).disabled = !n);
   $("selDelTodo").textContent = `🗑 Eliminar todos (${tot})`;
 }
 $("selTodo").onchange = e => { seleccion.clear(); if (e.target.checked) vistos.forEach(a => seleccion.add(a.path)); renderArchivos(); };
