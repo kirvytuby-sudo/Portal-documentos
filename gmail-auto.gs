@@ -16,7 +16,7 @@ const CFG = {
   usuario: "__USUARIO__",          // usuario del panel con el que se importa
   contrasena: "__PASS__",
   linkPanel: "__PANEL__",
-  cadaHoras: 2,                    // cada cuántas horas revisa (1, 2, 4, 6, 8 o 12)
+  cadaMinutos: 30,                 // cada cuántos minutos revisa (Google solo permite 1, 5, 10, 15 o 30)
   diasPrimeraVez: 7,               // la primera vez revisa los últimos N días
   maxArchivosPorVuelta: 40,        // para no pasar el límite de 6 minutos de Google
   maxMB: 10,
@@ -26,10 +26,10 @@ const CFG = {
 /* ===================== Instalar / desinstalar ===================== */
 function instalar() {
   desinstalar();
-  ScriptApp.newTrigger("revisar").timeBased().everyHours(CFG.cadaHoras).create();
+  ScriptApp.newTrigger("revisar").timeBased().everyMinutes(CFG.cadaMinutos).create();
   etiquetaGmail_();
   token_(true); // valida usuario y contraseña
-  Logger.log("✓ Instalado. Revisará esta cuenta cada " + CFG.cadaHoras + " h. Primera revisión ahora…");
+  Logger.log("✓ Instalado. Revisará esta cuenta cada " + CFG.cadaMinutos + " min. Primera revisión ahora…");
   revisar();
 }
 function desinstalar() {

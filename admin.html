@@ -187,7 +187,7 @@
         <p id="gmMsg" class="msg"></p>
       </div>
       <details class="card hidden" id="gmAutoBox">
-        <summary class="sum"><b>🤖 Revisión automática</b><span class="muted small"> — corre sola cada 2 horas en los servidores de Google, aunque tu compu esté apagada</span></summary>
+        <summary class="sum"><b>🤖 Revisión automática</b><span class="muted small"> — corre sola cada 30 minutos en los servidores de Google, aunque tu compu esté apagada</span></summary>
         <div id="gmAutoEstado" class="lista" style="margin-top:10px"></div>
         <ol class="small tg-pasos">
           <li>En la pestaña <b>Usuarios</b> crea un usuario para el robot, por ejemplo <b>robot</b>.</li>
@@ -641,7 +641,7 @@ $("tgCerrar").onclick = () => { tgEspera = false; $("modalTg").classList.add("hi
 function pintarAuto(auto) {
   const l = Object.values(auto).filter(a => a?.cuenta).sort((a, b) => a.cuenta.localeCompare(b.cuenta));
   $("gmAutoEstado").innerHTML = l.length ? l.map(a => {
-    const d = a.ultima?.toDate?.(), viejo = !d || Date.now() - d.getTime() > 5 * 3600e3;
+    const d = a.ultima?.toDate?.(), viejo = !d || Date.now() - d.getTime() > 100 * 60e3;
     return `<div class="item"><span class="punto ${viejo ? "off" : ""}"></span>
       <div class="info"><div class="nm">${esc(a.cuenta)}</div>
         <div class="muted small">Última revisión: ${d ? fmt(d) : "—"} · ${a.importados || 0} importados · ${a.pendientes || 0} por revisar${a.errores ? ` · <span class="falta-txt">${esc(a.errores)}</span>` : ""}</div></div>
