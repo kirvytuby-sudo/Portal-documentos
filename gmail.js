@@ -7,6 +7,7 @@
 // =====================================================================
 import { doc, getDoc, setDoc, updateDoc, arrayUnion, serverTimestamp, collection, getDocs, writeBatch } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 import { etiquetaPeriodo, periodoAnterior, opcionesTipo, estadoChecklist, opcionesPeriodoHTML, esOtros } from "./comun.js";
+import { montarVistaPrevia } from "./vistaprevia.js?v=1";
 
 const SCOPE = "https://www.googleapis.com/auth/gmail.readonly";
 const API = "https://gmail.googleapis.com/gmail/v1/users/me/";
@@ -427,8 +428,12 @@ export function montarGmail(ctx) {
       categoria: emp ? categoria(checklist(emp), texto, cfdi, emp) : "", incluir: !r.error && !!emp, estado: "" };
   }
 
+  // ---------- Vista previa del archivo y del correo ----------
+  let ordenVista = [];               // mismo orden que se ve en pantalla (para ◀ ▶)
+  const vista = montarVistaPrevia({ esc, toast, api, activa, b64u, extDe, textoDe, XLSX });
+
   // ---------- Resultados ----------
-  const tamTxt = b => b < 1048576 ? (b / 1024).toFixed(0) + " KB" : (b / 1048576).toFixed(1) + " MB";
+  const tamTxt =b => b < 1048576 ? (b / 1024).toFixed(0) + " KB" : (b / 1048576).toFixed(1) + " MB";
   function pintarResultados() {
     const box = $("gmResultados");
     $("gmResBox").classList.toggle("hidden", !resultados.length);
@@ -441,6 +446,7 @@ export function montarGmail(ctx) {
     $("gmImportar").textContent = pend ? `⬇ Importar ${pend} a la bandeja` : "⬇ Importar";
     const emps = [...empresas().values()].filter(e => e.activo).sort((a, b) => a.nombre.localeCompare(b.nombre, "es"));
     const orden = [...resultados].sort((a, b) => (!!a.empId - !!b.empId) || (empresas().get(a.empId)?.nombre || "").localeCompare(empresas().get(b.empId)?.nombre || "", "es"));
+    ordenVista = orden;
     box.innerHTML = orden.map(r => {
       const e = empresas().get(r.empId), lista = e ? opcionesTipo(checklist(e)) : [];
       if (r.categoria && e && !lista.includes(r.categoria)) lista.push(r.categoria);
@@ -460,7 +466,10 @@ export function montarGmail(ctx) {
           </div>
           <div class="row between" style="margin-top:4px">
             <span class="muted small">${r.por ? `Empresa detectada por ${esc(r.por)}` : r.posibles ? `<span class="falta-txt">Coincide con varias: ${esc(r.posibles.join(", "))}</span>` : r.texto === "" && /pdf/.test(extDe(r.nombre)) ? "PDF escaneado (imagen): no se pudo leer el texto" : ""}</span>
-            ${r.estado === "ok" ? "" : `<button class="btn sm ghost" data-bloq="${esc(r.de)}" title="No volver a mostrar correos de este remitente">🚫 Bloquear remitente</button>`}
+            <span style="display:flex;gap:6px;flex-wrap:wrap">
+              <button class="btn sm" data-ver="${r.n}" title="Ver el archivo y el correo antes de importar">👁 Ver</button>
+              ${r.estado === "ok" ? "" : `<button class="btn sm ghost" data-bloq="${esc(r.de)}" title="No volver a mostrar correos de este remitente">🚫 Bloquear remitente</button>`}
+            </span>
           </div>
         </div></div>`;
     }).join("");
@@ -496,6 +505,10 @@ export function montarGmail(ctx) {
     const emps = [...empresas().values()].filter(e => e.activo).sort((a, b) => a.nombre.localeCompare(b.nombre, "es"));
     $("gmAsignar").innerHTML = '<option value="">Asignar empresa a seleccionados…</option>' + emps.map(e => `<option value="${e.id}">${esc(e.nombre)}</option>`).join("");
   }
+  $("gmResultados").addEventListener("click", ev => {
+    const n = ev.target.closest("[data-ver]")?.dataset.ver; if (!n) return;
+    const it = resultados.find(r => r.n === +n); if (it) vista.abrir(it, ordenVista);
+  });
   $("gmResultados").addEventListener("click", async ev => {
     const de = ev.target.closest("[data-bloq]")?.dataset.bloq; if (!de) return;
     if (!confirm(`¿Bloquear ${de}? Sus correos ya no aparecerán al revisar.`)) return;
