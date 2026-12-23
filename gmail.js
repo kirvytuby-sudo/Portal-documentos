@@ -27,6 +27,10 @@ export function montarGmail(ctx) {
   const cfgRef = doc(db, "gmail", "config");
   let cfg = { clientId: "", cuentas: [], ultima: {} };
   const tokens = new Map();          // correo → { t, exp }
+  // El acceso se guarda en este navegador para que al actualizar la página (F5) las cuentas sigan activas mientras no pase su hora de vigencia
+  const LS_TOK = "portalGmailTokens";
+  try { for (const [k, v] of Object.entries(JSON.parse(localStorage.getItem(LS_TOK) || "{}"))) if (v?.exp > Date.now() + 60000) tokens.set(k, v); } catch {}
+  const guardarTokens = () => { try { localStorage.setItem(LS_TOK, JSON.stringify(Object.fromEntries([...tokens].filter(([, v]) => v.exp > Date.now())))); } catch {} };
   let resultados = [];               // documentos encontrados
   let trabajando = false;
 
@@ -136,6 +140,7 @@ export function montarGmail(ctx) {
       const correo = (perfil.emailAddress || "").toLowerCase();
       if (!correo) throw new Error(perfil.error?.message || "No se pudo leer la cuenta (¿activaste la Gmail API?)");
       tokens.set(correo, { t: r.access_token, exp: Date.now() + (r.expires_in || 3600) * 1000 });
+      guardarTokens();
       return correo;
     });
   }
@@ -153,7 +158,7 @@ export function montarGmail(ctx) {
     }).catch(e => e.message !== "gis" && toast(e.message));
     if (b.dataset.gm === "quitar" && confirm(`¿Quitar ${c}? Ya no se revisará esa cuenta.`)) {
       const t = tokens.get(c); if (t && window.google?.accounts?.oauth2) google.accounts.oauth2.revoke(t.t, () => {});
-      tokens.delete(c); cfg.cuentas = cfg.cuentas.filter(x => x !== c);
+      tokens.delete(c); guardarTokens(); cfg.cuentas = cfg.cuentas.filter(x => x !== c);
       await guardarCfg({ cuentas: cfg.cuentas }); pintarCuentas();
     }
   };
@@ -185,7 +190,7 @@ export function montarGmail(ctx) {
   // ---------- Lectura de Gmail ----------
   async function api(cuenta, ruta) {
     const r = await fetch(API + ruta, { headers: { Authorization: "Bearer " + tokens.get(cuenta)?.t } });
-    if (r.status === 401) { tokens.delete(cuenta); throw new Error(`El acceso a ${cuenta} venció: vuelve a "Activar".`); }
+    if (r.status === 401) { tokens.delete(cuenta); guardarTokens(); throw new Error(`El acceso a ${cuenta} venció: vuelve a "Activar".`); }
     if (r.status === 429) { await new Promise(x => setTimeout(x, 2000)); return api(cuenta, ruta); }
     const j = await r.json(); if (!r.ok) throw new Error(j.error?.message || "Gmail " + r.status);
     return j;
