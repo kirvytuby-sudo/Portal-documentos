@@ -226,6 +226,10 @@ function empresaDe_(r, ctx) {
   e = L.find(e => (e.correos || []).some(x => norm_(x) === dom)); if (e) return { e, por: "dominio" };
   const t = porContenido_(r.asunto + " " + r.nombre + " " + (r.zip || "") + " " + r.deNombre + " " + r.asunto, ctx);
   if (t && t.e) return { e: t.e, por: "asunto o nombre del archivo" };
+  // Otros nombres cortos (siglas, "RIO"): palabra completa en asunto, remitente y nombre del archivo
+  const tp = " " + norm_(r.asunto + " " + r.nombre + " " + (r.zip || "") + " " + r.deNombre).replace(/[^a-z0-9& ]/g, " ").replace(/\s+/g, " ") + " ";
+  const ea = L.find(e => (e.alias || []).some(al => { al = sinSoc_(al); return al.length >= 3 && tp.indexOf(" " + al + " ") >= 0; }));
+  if (ea) return { e: ea, por: "otro nombre" };
   return null;
 }
 function heredar_(items, ctx) {

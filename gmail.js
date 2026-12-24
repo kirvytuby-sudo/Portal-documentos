@@ -441,6 +441,10 @@ export function montarGmail(ctx) {
     e = lista.filter(e => sinSociedad(e.nombre).length >= 4).sort((a, b) => sinSociedad(b.nombre).length - sinSociedad(a.nombre).length)
       .find(e => texto.includes(sinSociedad(e.nombre)));
     if (e) return [e, "nombre"];
+    // Otros nombres (siglas, nombre corto como "RIO"): se buscan como palabra completa en asunto, remitente y nombre del archivo
+    const tp = " " + texto.replace(/[^a-z0-9& ]/g, " ").replace(/\s+/g, " ") + " ";
+    e = lista.find(e => (e.alias || []).some(al => { al = sinSociedad(al); return al.length >= 3 && tp.includes(" " + al + " "); }));
+    if (e) return [e, "otro nombre"];
     return [null, ""];
   }
   // Archivos sin empresa toman la de sus compañeros: primero misma carpeta del ZIP, luego mismo correo (si solo hay una)
