@@ -15,7 +15,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Panel Docs">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
-<link rel="stylesheet" href="estilos.css?v=22">
+<link rel="stylesheet" href="estilos.css?v=23">
 </head>
 <body>
 <main class="wrap wide">
@@ -46,10 +46,10 @@
   <!-- Panel -->
   <section id="vPanel" class="hidden">
     <div class="stats">
-      <div class="stat"><span class="muted small">Empresas activas</span><b id="sAct">0</b></div>
-      <div class="stat"><span class="muted small">Pendientes de revisar</span><b id="sPend">0</b></div>
-      <div class="stat"><span class="muted small">Recibidos hoy</span><b id="sHoy">0</b></div>
-      <div class="stat"><span class="muted small">Empresas con pendientes</span><b id="sEmpP">0</b></div>
+      <div class="stat" data-go="act" role="button" tabindex="0" title="Ver las empresas"><span class="muted small">Empresas activas</span><b id="sAct">0</b></div>
+      <div class="stat" data-go="pend" role="button" tabindex="0" title="Ir a revisar los pendientes"><span class="muted small">Pendientes de revisar</span><b id="sPend">0</b></div>
+      <div class="stat" data-go="hoy" role="button" tabindex="0" title="Ver lo recibido hoy"><span class="muted small">Recibidos hoy</span><b id="sHoy">0</b></div>
+      <div class="stat" data-go="empP" role="button" tabindex="0" title="Ver las empresas con pendientes"><span class="muted small">Empresas con pendientes</span><b id="sEmpP">0</b></div>
     </div>
 
     <nav class="tabs">
@@ -823,6 +823,27 @@ function stats() {
   $("sEmpP").textContent = new Set(pend.map(a => a.empresaId)).size;
 }
 
+// Las tarjetas de arriba llevan al lugar donde se revisa lo que dicen
+function irA(que) {
+  const tab = n => document.querySelector(`.tab[data-tab="${n}"]`).click();
+  if (que === "act") return tab("tEmpresas");
+  const hoy = new Date().toDateString();
+  const lista = que === "hoy" ? todos.filter(a => a.fecha?.toDate?.().toDateString() === hoy) : todos.filter(a => !a.revisado);
+  const emps = [...new Set(lista.map(a => a.empresaId))].filter(id => empresas.has(id));
+  tab("tBandeja");
+  if (!emps.length) { verEmpresa(""); return toast(que === "hoy" ? "Hoy no se ha recibido nada." : "🎉 No hay pendientes."); }
+  if (emps.length === 1) {
+    verEmpresa(emps[0]);
+    if (que !== "hoy") { $("fEstado").value = "pend"; renderArchivos(); }
+    return;
+  }
+  verEmpresa("");
+  toast(`${emps.length} empresas ${que === "hoy" ? "con documentos hoy" : "con pendientes"}: las primeras de la lista.`);
+  window.scrollTo({ top: 0, behavior: "smooth" });
+}
+document.querySelector(".stats").addEventListener("click", e => { const c = e.target.closest("[data-go]"); if (c) irA(c.dataset.go); });
+document.querySelector(".stats").addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { const c = e.target.closest("[data-go]"); if (c) { e.preventDefault(); irA(c.dataset.go); } } });
+
 // ---------- Bandeja ----------
 let checklistGeneral = [];
 const ckDe = e => checklistDe(e, checklistGeneral);
@@ -917,7 +938,7 @@ function renderDetalle(emp) {
     (!$("fTipo").value || ($("fTipo").value === "__sin" ? !a.categoria : a.categoria === $("fTipo").value)) &&
     (!est || (est === "pend" ? !a.revisado : a.revisado)) &&
     (!txt || (a.nombre + " " + (a.nota || "")).toLowerCase().includes(txt)) &&
-    (txt || (a.carpeta || "") === carpetaActual));      // al buscar se mira en todas las carpetas
+    (txt || est === "pend" || (a.carpeta || "") === carpetaActual));      // al buscar o ver pendientes se mira en todas las carpetas
   pintarCarpetas(e, base);
   porRuta = new Map(vistos.map(a => [a.path, a]));
   [...seleccion].forEach(p => { if (!porRuta.has(p)) seleccion.delete(p); });
